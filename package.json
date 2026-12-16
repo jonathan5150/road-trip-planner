@@ -1,0 +1,15 @@
+{
+  "name": "road-trip-planner-dev",
+  "private": true,
+  "description": "Dev tooling for the Road Trip Planner Chrome extension (tests only; the extension itself is in road-trip-planner/).",
+  "scripts": {
+    "test": "node --test test/",
+    "build:test-bundle": "node tools/build-mini.js test-bundle.min.js",
+    "package": "python tools/package.py"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "terser": "^5.51.4",
+    "tz-lookup": "6.1.25"
+  }
+}

@@ -1,0 +1,33 @@
+<!-- Shape of Google Maps' "Details" view for Seattle -> Denver -> Chicago -> New York.
+     Class names are made up (Google's are scrambled); only the structure matters:
+     an <h1> trip total, step lines, and one leg total after each leg's steps.
+     Also includes lines that must be ignored: a "via" line per leg (same count
+     as legs, wrong sums), a trip summary, and the extension's own panel. -->
+<div role="main" aria-label="Directions">
+  <button jsaction="pane.tripHeaderBack">Back</button>
+  <h1 class="Qk3"><span class="Wd8">47 hr (3,099 miles)</span></h1>
+  <div class="sum"><div class="tt">47 hr (3,099 miles)</div><div>via I-84 E and I-80 E</div></div>
+
+  <div class="leg">
+    <div class="vh"><span class="via">10 min (5 mi)</span></div>
+    <div class="stp"><span class="sl">3 hr 10 min (210 mi)</span><div>Take I-90 E</div></div>
+    <div class="stp"><span class="sl">9 hr 2 min (640 mi)</span><div>Continue on I-84 E</div></div>
+    <div class="stp"><span class="sl">7 hr 25 min (466 mi)</span><div>Take I-80 E</div></div>
+    <div class="lh"><div class="lt">19 hr 37 min (1,316 mi)</div><div>Denver, Colorado</div></div>
+  </div>
+
+  <div class="leg">
+    <div class="vh"><span class="via">12 min (6 mi)</span></div>
+    <div class="stp"><span class="sl">6 hr 50 min (480 mi)</span><div>Take I-76 E</div></div>
+    <div class="stp"><span class="sl">7 hr 35 min (523 mi)</span><div>Take I-80 E</div></div>
+    <div class="lh"><div class="lt">14 hr 25 min (1,003 mi)</div><div>Chicago, Illinois</div></div>
+  </div>
+
+  <div class="leg">
+    <div class="vh"><span class="via">8 min (3 mi)</span></div>
+    <div class="stp"><span class="sl">1 hr 5 min (60 mi)</span><div>Take I-90 E</div></div>
+    <div class="stp"><span class="sl">11 hr 25 min (730 mi)</span><div>Take I-80 E</div></div>
+    <div class="lh"><div class="lt">12 hr 30 min (790 mi)</div><div>New York</div></div>
+  </div>
+</div>
+<div class="rtp-panel"><div class="x">1 hr (1 mi)</div><div class="x">1 hr (1 mi)</div><div class="x">1 hr (1 mi)</div></div>

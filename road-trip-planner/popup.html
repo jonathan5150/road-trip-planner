@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>My road trips</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <h1>My road trips</h1>
+  </header>
+  <main>
+    <p class="msg" id="msg" hidden></p>
+    <ul id="list"></ul>
+    <p class="empty" id="empty" hidden>
+      No saved trips yet. Open Google Maps directions with 2 or more stops and click
+      <b>Save trip</b> in the Road trip planner panel.
+    </p>
+  </main>
+  <footer>
+    <button id="export">Export all</button>
+    <button id="import">Import…</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+  </footer>
+  <script src="core.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

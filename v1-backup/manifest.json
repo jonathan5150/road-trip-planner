@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Road Trip Planner for Google Maps",
+  "version": "1.0.0",
+  "description": "Shows drive time between each stop on Google Maps directions, plus arrival and departure dates based on your start date and nights at each stop.",
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://router.project-osrm.org/*",
+    "https://nominatim.openstreetmap.org/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.google.com/maps/*",
+        "https://maps.google.com/*"
+      ],
+      "js": ["content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

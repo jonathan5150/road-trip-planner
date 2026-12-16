@@ -1,0 +1,4 @@
+notes/
+node_modules/
+test-bundle.min.js
+dist/
