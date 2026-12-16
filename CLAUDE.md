@@ -44,5 +44,5 @@ saved trips made of several legs (one Google route each).
 - Install for real and run the README's manual checklist; fix what it finds.
 - Non-English Google (the "Details" button text) is unsupported.
 
-Last updated: 2026-12-15. Public on GitHub. v2.3.3 (tighter date→time gap, small time zone on the baseline); v2.3.0: bubbles have column-aligned Arrive/Leave rows, week
-charts that fade between weeks, no chart at trip start/end, lift on a line to avoid overlap.
+Last updated: 2026-12-15. Public on GitHub (noreply commit email). v2.3.x bubbles: aligned
+Arrive/Leave columns, small time zone, week charts fading between weeks, no overlaps.
