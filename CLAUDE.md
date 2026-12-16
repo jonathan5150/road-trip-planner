@@ -16,6 +16,8 @@ saved trips made of several legs (one Google route each).
   extension to `dist/road-trip-planner-v<version>.zip` (for sharing; load the folder). `npm install` first.
 - `tools/`: live-test helpers (`build-mini.js` = injectable bundle + fake chrome API).
 - `v1-backup/` = the original v1, untouched.
+- Git: private GitHub repo jonathan5150/road-trip-planner, branch `main`. notes/, dist/,
+  node_modules/ are git-ignored.
 
 **Current state (2026-12-15, v2.3.3)**
 - Works live on Google Maps (tested by injecting the bundle): Details auto-read incl.
@@ -42,5 +44,5 @@ saved trips made of several legs (one Google route each).
 - Install for real and run the README's manual checklist; fix what it finds.
 - Non-English Google (the "Details" button text) is unsupported.
 
-Last updated: 2026-12-15. v2.3.3 (tighter date→time gap, small time zone on the baseline); v2.3.0: bubbles have column-aligned Arrive/Leave rows, week
+Last updated: 2026-12-15. Put on GitHub (private). v2.3.3 (tighter date→time gap, small time zone on the baseline); v2.3.0: bubbles have column-aligned Arrive/Leave rows, week
 charts that fade between weeks, no chart at trip start/end, lift on a line to avoid overlap.
