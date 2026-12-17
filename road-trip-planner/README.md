@@ -68,13 +68,13 @@ panel position and bubble setting.
 - **Pointer lines** run from each bubble right to its stop's pin.
 - **Week chart:** seven small bars, S M T W T F S underneath. Each bar is one
   day, midnight at the bottom and midnight at the top; the blue part is the
-  time spent there; dark gray is driving (or gold, or a little road, if you
-  pick one in settings): the drive in on the arrival day and the drive on on the leave
-  day (up to midnight). Arrive Tuesday noon and leave
+  time spent there; gray is driving (or gold, or a little road, if you pick
+  one in settings): the drive in on the arrival day and the drive on on the
+  leave day (up to midnight). Arrive Tuesday noon and leave
   Wednesday noon: the top half of Tue and the bottom half of Wed are blue,
-  with dark gray below and above them for the drives, and the other five days are
+  with gray below and above them for the drives, and the other five days are
   faded. A stay across two calendar weeks (Saturday to Sunday, say) shows
-  the first week bright and the following week's part (Sunday on) faded.
+  both weeks' days at full color on the same seven bars.
 - **Notes:** click a bubble and it opens into a small notepad for that stop
   (click its drive row instead for notes on that drive) (where you're staying, plans, reminders). Notes save as you type,
   belong to the trip (saved, copied, exported and imported with it) and
@@ -146,14 +146,17 @@ Options):
 - **On/off:** switch the planner off and the panel and bubbles disappear from
   every Google Maps tab at once; switch it on and they're back. Nothing is
   deleted: trips, dates, nights and notes stay as they were.
-- **Export trips:** tick the trips you want (all by default) and download them
-  as a `.json` file, with their legs, dates, nights and notes.
+- **Your trips:** each saved trip has an **Open** button that opens it on
+  Google Maps in a new tab (as the toolbar menu's Open does). Tick the trips
+  you want (all by default) and **Export** downloads them as a `.json` file,
+  with their legs, dates, nights and notes.
 - **Import trips:** drop an exported file on the page or choose it. Trips are
   merged: a trip already here is replaced only if the file's copy is newer,
   and nothing is deleted. Files exported before legs existed still import
-  (each trip becomes a one-leg trip).
+  (each trip becomes a one-leg trip). Imported trips are marked **Imported**
+  in the list; open them from there or from the toolbar menu.
 - **Map:** turn the bubbles on or off, choose how driving looks in the week
-  charts (**Dark gray**, the default; **Gold**; **Black road, gold dashes**;
+  charts (**Gray**, the default; **Gold**; **Black road, gold dashes**;
   **Gray road, gold dashes**; or either road **(moving)**, its dashes rolling
   top to bottom as if you were driving; the map changes right away), and
   reset the panel's position and size.
@@ -210,7 +213,7 @@ happens inside the page; the picture is never saved or sent anywhere.
    stops' charts show drive time at leaving and arriving.
 3. Round trip (Breese → Stockton → Badlands → Breese): one Breese bubble,
    start on top, end below a line with no Leave row. Every chart shows the
-   drives (dark gray) on the arrival and leave days. In settings, pick each
+   drives (gray) on the arrival and leave days. In settings, pick each
    drive style in turn: the charts change at once; the (moving) roads' dashes
    roll downward.
 4. Turn Autosave off, change a night: "unsaved changes" and Save changes
@@ -221,7 +224,9 @@ happens inside the page; the picture is never saved or sent anywhere.
    over Portland with Salem): the new place gets Portland's nights.
 6. Reload the page: everything comes back (start date, leave time, nights).
 7. Save the trip, close the tab, open it from the toolbar button: same
-   settings. Rename it, export, delete, import the file: it's back.
+   settings. Rename it, export, delete, import the file: it's back. Click Open
+   next to it on the settings page, and in the toolbar menu: each opens it
+   on Google Maps.
 8. On a saved trip, click **+ New leg**: Google shows a route back to the
    start, a second leg tab appears, and its dates start when Leg 1 ends.
    Change a night on Leg 1 and switch back: Leg 2's dates have moved.

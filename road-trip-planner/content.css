@@ -320,18 +320,17 @@
 .rtp-b-lv { color: #0b5323; }
 .rtp-b-road { color: #b06000; font-size: 10.5px; font-weight: 500; margin-top: 1px; }
 /* Week chart: 7 bars, Sunday first, midnight at the bottom; blue = time spent,
-   dark gray (or the style picked in settings) = driving. A stay across two weeks draws both: the first week bright,
-   the following week faded. */
+   gray (or the style picked in settings) = driving. A stay across two weeks
+   draws both on the same bars, at full color. Empty days are faded. */
 .rtp-wk-wrap { flex: none; display: flex; gap: 2px; font-weight: 400; }
 .rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 10px; }
 .rtp-wk-bar { position: relative; width: 10px; height: 46px; background: #e3e5e8; border-radius: 2px; }
 .rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; }
-.rtp-wk-bar i.rtp-wk-dim { opacity: 0.25; }
 /* Driving in the week charts (settings page: "Drive time in the week
-   charts"): solid dark gray by default; or gold; or a little road, black or
-   dark gray, with a gold dashed center line, which can also move top to
+   charts"): solid light gray by default; or gold; or a little road, black or
+   gray, with a gold dashed center line, which can also move top to
    bottom as if you were driving. */
-.rtp-wk-bar i.rtp-wk-drive { background: #80868b; min-height: 2px; z-index: 1; }
+.rtp-wk-bar i.rtp-wk-drive { background: #bdc1c6; min-height: 2px; z-index: 1; }
 .rtp-bubbles.rtp-drive-gold .rtp-wk-bar i.rtp-wk-drive { background: #f9ab00; }
 .rtp-bubbles.rtp-drive-asphalt .rtp-wk-bar i.rtp-wk-drive,
 .rtp-bubbles.rtp-drive-gray-road .rtp-wk-bar i.rtp-wk-drive {
@@ -340,7 +339,7 @@
   background-size: 1.5px 6px; background-repeat: repeat-y; background-position: center 0;
   border-radius: 1px;
 }
-.rtp-bubbles.rtp-drive-gray-road .rtp-wk-bar i.rtp-wk-drive { background-color: #80868b; }
+.rtp-bubbles.rtp-drive-gray-road .rtp-wk-bar i.rtp-wk-drive { background-color: #bdc1c6; }
 .rtp-bubbles.rtp-drive-moving .rtp-wk-bar i.rtp-wk-drive { animation: rtp-drive-dashes 0.6s linear infinite; }
 @keyframes rtp-drive-dashes { from { background-position: center 0; } to { background-position: center 6px; } }
 @media (prefers-reduced-motion: reduce) { .rtp-bubbles.rtp-drive-moving .rtp-wk-bar i.rtp-wk-drive { animation: none; } }

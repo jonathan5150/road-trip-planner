@@ -57,6 +57,7 @@ function countNotes(r) {
 }
 
 let current = { groups: [], recById: {} };
+let justImported = new Set(); // trips the last import added or updated (marked "Imported")
 const unchecked = new Set(); // trips you un-ticked (kept across re-renders)
 
 async function render() {
@@ -72,10 +73,10 @@ async function render() {
       : `<div class="t-dates none">No dates yet</div>`;
     return `<li><label>
       <input type="checkbox" data-id="${esc(g.id)}"${unchecked.has(g.id) ? "" : " checked"}>
-      <span><span class="t-name">${esc(g.name || "Untitled trip")}</span>
+      <span><span class="t-name">${esc(g.name || "Untitled trip")}</span>${justImported.has(g.id) ? ` <span class="t-new">Imported</span>` : ""}
         <div class="t-sub">${esc(stops)}${notes ? ` · ${plural(notes, "note")}` : ""}</div>
         ${dates}</span>
-    </label></li>`;
+    </label><button class="t-open" data-open="${esc(g.id)}" title="Open this trip on Google Maps in a new tab">Open</button></li>`;
   }).join("");
   syncSelection();
 }
@@ -89,6 +90,19 @@ function syncSelection() {
   $("count").textContent = boxes.length ? `${n} of ${boxes.length} selected` : "";
   $("export").disabled = !n;
 }
+
+// Open a trip on Google Maps (the leg you looked at last), like the toolbar popup.
+$("list").addEventListener("click", async (e) => {
+  const b = e.target.closest("button[data-open]");
+  if (!b) return;
+  try {
+    const g = current.groups.find((x) => x.id === b.dataset.open);
+    if (!g || !g.legs.length) throw new Error("That trip has no legs.");
+    const leg = g.legs.includes(g.active) ? g.active : g.legs[0];
+    const r = await chrome.runtime.sendMessage({ type: "openTrip", tripId: leg });
+    if (!r || !r.ok) throw new Error((r && r.error) || "Couldn't open it");
+  } catch (err) { say("Couldn't open it: " + (err.message || err), true); }
+});
 
 $("list").addEventListener("change", (e) => {
   const b = e.target;
@@ -140,8 +154,11 @@ async function importFile(f) {
     if (r.added) parts.push(`${r.added} added`);
     if (r.updated) parts.push(`${r.updated} updated`);
     if (r.skipped) parts.push(`${r.skipped} already up to date`);
-    say(`Imported “${f.name}”: ` + (parts.join(", ") || "nothing new") + ".");
-    render();
+    // Mark what came in, and say where to open it.
+    const ids = incoming.groups.length ? incoming.groups.map((g) => g.id) : incoming.trips.map((t) => t.group || "g" + t.id);
+    justImported = new Set(ids);
+    say(`Imported “${f.name}”: ` + (parts.join(", ") || "nothing new") + ". Click Open next to a trip (here or in the toolbar menu) to see it on Google Maps.");
+    await render();
   } catch (err) {
     say("Couldn't import: " + (err.message || err), true);
   }
@@ -167,7 +184,7 @@ window.addEventListener("drop", (e) => e.preventDefault());
 // ---- Map settings (shared with the planner panel through rtp.ui) ----
 async function getUi() { return (await chrome.storage.local.get(UI))[UI] || {}; }
 const DRIVE_STYLES = {
-  gray: "Dark gray", gold: "Gold",
+  gray: "Gray", gold: "Gold",
   asphalt: "Black road, gold dashes", "asphalt-moving": "Black road, gold dashes (moving)",
   "gray-road": "Gray road, gold dashes", "gray-road-moving": "Gray road, gold dashes (moving)"
 };

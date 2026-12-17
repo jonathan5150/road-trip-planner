@@ -16,9 +16,9 @@ saved trips of several legs (one Google route each), settings page (on/off, expo
   `tools/build-mini.js` = live-test bundle. `v1-backup/` = original v1, untouched.
 - Git: public repo jonathan5150/road-trip-planner, `main`; notes/, dist/ git-ignored.
 
-**Current state (v2.9.1)**
+**Current state (v2.9.4)**
 - Live-tested by injecting the bundle into Google Maps: schedule, saving, legs, bubble
-  placement, drive rows, week charts (drive time dark gray, or by setting gold or a black/gray road with gold dashes, still or moving; next week faded), round-trip
+  placement, drive rows, week charts (drive time light gray, or by setting gold or a black/gray road with gold dashes, still or moving; both weeks full color), round-trip
   bubble, Autosave off + Save changes, notepad, calendar, on/off, resizable panel.
 - Never run as a real installed extension (popup, settings, storage.session, OSM).
 
@@ -31,7 +31,7 @@ saved trips of several legs (one Google route each), settings page (on/off, expo
   swapped into a removed one's slot inherits its nights/leave (`core.inheritReplaced`).
 - Autosave off (`rtp.ui.autosaveOff`): `persist` holds writes while the trip's own
   settings differ from the last write (userSig); explicit saves force.
-- Drive style = `rtp.ui.driveStyle` (missing = dark gray; gold, asphalt, gray-road,
+- Drive style = `rtp.ui.driveStyle` (missing = light gray; gold, asphalt, gray-road,
   `-moving` adds a CSS dash animation); old "concrete" reads as gray-road.
 - Storage: `rtp.group.<id>` {name, legs[]}, `rtp.trip.<id>` per leg, `rtp.ui`,
   `rtp.defaults`, `rtp.off`. Nothing leaves the browser except the OSRM fallback.
@@ -40,5 +40,5 @@ saved trips of several legs (one Google route each), settings page (on/off, expo
 - Install for real and run the README's manual checklist.
 - Non-English Google ("Details" button) unsupported.
 
-Last updated: 2026-12-16. v2.9.1: lighter drive gray (#80868b), chart star removed;
-v2.6–2.9.1 committed and pushed to main.
+Last updated: 2026-12-16. v2.9.4: settings page lists trips with Open buttons and
+marks imported ones. v2.9.4 pushed to main.

@@ -706,7 +706,7 @@
     $(".rtp-min").textContent = ui.collapsed ? "+" : "–";
     $(".rtp-min").title = ui.collapsed ? "Expand" : "Minimize";
     layer.classList.toggle("rtp-off", !!ui.bubblesOff);
-    // How driving looks in the week charts (settings page): dark gray (default),
+    // How driving looks in the week charts (settings page): gray (default),
     // gold, or a black or gray road with gold dashes, still or moving.
     const ds = driveStyle(ui.driveStyle);
     for (const st of ["gold", "asphalt", "gray-road"]) layer.classList.toggle("rtp-drive-" + st, ds.look === st);
@@ -728,7 +728,7 @@
     $(".rtp-savechg").hidden = !waiting;
   }
 
-  // rtp.ui.driveStyle -> { look: "" (dark gray) | "gold" | "asphalt" | "gray-road", moving }.
+  // rtp.ui.driveStyle -> { look: "" (gray) | "gold" | "asphalt" | "gray-road", moving }.
   // ("concrete" from v2.8.0 is the gray road now; v2.8.1's vanishing roads fall back to the default.)
   function driveStyle(v) {
     const m = /^(gold|asphalt|gray-road|concrete)(-moving)?$/.exec(v || "");
@@ -1315,14 +1315,13 @@
   let bubbleWorld = [], bubbleMeta = [];
 
   // A week chart: 7 bars (S M T W T F S), midnight at the bottom; blue = the time
-  // spent there, dark gray (or the style picked in settings) = driving in on
+  // spent there, gray (or the style picked in settings) = driving in on
   // the arrival day and driving on on the leave day. A stay that
-  // touches more than one calendar week draws all of it on the same 7 bars:
-  // the first week bright, the following week's time (Sunday on) faded. Days
-  // with nothing in the first week are faded.
+  // touches more than one calendar week draws all of it on the same 7 bars,
+  // every week at full color. Days with nothing on them are faded.
   //   items: core.stopChartItems ({ kind: "stay" | "drive", a, b })
   function weekChart(items, tz) {
-    const weeks = new Map(); // week start date -> per weekday [{ a, b, mark }]
+    const weeks = new Map(); // week start date -> per weekday [{ a, b, drive }]
     for (const it of items) {
       for (const w of C.weekBars([[it.a, it.b]], tz)) {
         if (!weeks.has(w.week)) weeks.set(w.week, C.DOW.map(() => []));
@@ -1333,31 +1332,16 @@
     const order = [...weeks.keys()].sort();
     const days = C.DOW.map((name, k) => {
       let bars = "";
-      const has = [];
-      order.forEach((wk, n) => {
-        const f = weeks.get(wk)[k];
-        if (f.length) has.push(n);
-        for (const x of f) {
+      for (const wk of order) {
+        for (const x of weeks.get(wk)[k]) {
           const cls = x.drive ? ` class="rtp-wk-drive"` : "";
-          bars += `<i${cls} data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
+          bars += `<i${cls} style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
         }
-      });
-      return `<div class="rtp-wk-day" data-has="${has.join(" ")}"><div class="rtp-wk-bar">${bars}</div><span>${name[0]}</span></div>`;
+      }
+      return `<div class="rtp-wk-day${bars ? "" : " rtp-wk-off"}"><div class="rtp-wk-bar">${bars}</div><span>${name[0]}</span></div>`;
     }).join("");
-    const titles = order.map((w) => "Week of " + C.fmtDateStr(w)).join("|");
-    const html = `<div class="rtp-wk-wrap" data-weeks="${order.length}" data-titles="${esc(titles)}">${days}</div>`;
-    // Show the first week bright.
-    const tmp = document.createElement("div");
-    tmp.innerHTML = html;
-    showWeek(tmp.firstChild, 0);
-    return tmp.innerHTML;
-  }
-  function showWeek(wrap, n) {
-    for (const day of wrap.children) {
-      day.classList.toggle("rtp-wk-off", !day.dataset.has.split(" ").includes(String(n)));
-      for (const i of day.querySelectorAll("i")) i.classList.toggle("rtp-wk-dim", i.dataset.w !== String(n));
-    }
-    wrap.title = (wrap.dataset.titles || "").split("|")[n] || "";
+    const title = order.map((w) => "Week of " + C.fmtDateStr(w)).join(" and ");
+    return `<div class="rtp-wk-wrap" title="${esc(title)}">${days}</div>`;
   }
 
   // "Arrive / Tue / Jun 1 / 9:46 AM PDT": one row, each part in its own column.
