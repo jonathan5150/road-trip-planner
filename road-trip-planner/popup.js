@@ -1,6 +1,5 @@
-// Toolbar popup: lists saved trips (Open, Rename, Delete) and backs them up
-// (Export all / Import). The same page opens in a tab for importing, because a
-// file picker opened from a popup closes the popup.
+// Toolbar popup: lists saved trips (Open, Rename, Delete). Export and import
+// live on the settings page (options.html), which the footer button opens.
 
 const C = globalThis.RTPCore;
 const TRIP = "rtp.trip.";   // one Google route (a leg)
@@ -54,7 +53,6 @@ function datesLine(s) {
 async function render() {
   const { groups, recById } = await savedTrips();
   $("empty").hidden = groups.length > 0;
-  $("export").disabled = !groups.length;
   $("list").innerHTML = groups.map((t) => {
     const sum = C.groupSummary(t, recById);
     const legs = sum.legs.length === 1
@@ -133,50 +131,9 @@ $("list").addEventListener("submit", async (e) => {
   render();
 });
 
-$("export").addEventListener("click", async () => {
-  const { groups: trips, recById } = await savedTrips();
-  const legs = [];
-  for (const g of trips) for (const id of g.legs) if (recById[id]) legs.push(recById[id]);
-  const blob = new Blob([JSON.stringify(C.exportBundle(trips, legs), null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `road-trips-${new Date().toISOString().slice(0, 10)}.json`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  say(`Exported ${trips.length} trip${trips.length === 1 ? "" : "s"}.`);
-});
-
-$("import").addEventListener("click", () => {
-  if (asPage) $("file").click();
-  else chrome.tabs.create({ url: chrome.runtime.getURL("popup.html?page=1") });
-});
-
-$("file").addEventListener("change", async (e) => {
-  const f = e.target.files && e.target.files[0];
-  e.target.value = "";
-  if (!f) return;
-  try {
-    const incoming = C.readImport(await f.text());
-    const have = await loadAll();
-    const rt = C.mergeImport(have.trips, incoming.trips);
-    const rg = C.mergeImport(have.groups, incoming.groups);
-    const put = {};
-    for (const t of rt.put) put[TRIP + t.id] = Object.assign(t, { writer: "import" });
-    for (const g of rg.put) put[GROUP + g.id] = g;
-    await chrome.storage.local.set(put);
-    // Count trips: groups in a new file, legs-as-trips in an old one.
-    const r = incoming.groups.length ? rg : rt;
-    const parts = [];
-    if (r.added) parts.push(`${r.added} added`);
-    if (r.updated) parts.push(`${r.updated} updated`);
-    if (r.skipped) parts.push(`${r.skipped} already up to date`);
-    say("Import done: " + parts.join(", ") + ".");
-    render();
-  } catch (err) {
-    say("Couldn't import: " + (err.message || err), true);
-  }
+$("settings").addEventListener("click", () => {
+  chrome.runtime.openOptionsPage();
+  if (!asPage) window.close();
 });
 
 chrome.storage.onChanged.addListener((changes, area) => {
@@ -184,3 +141,17 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 render();
+
+// On/off switch: off hides the planner on every Google Maps tab right away
+// (content.js watches rtp.off); trips and notes stay as they are.
+const OFF = "rtp.off";
+function showPower(off) {
+  $("power").checked = !off;
+  $("powertxt").textContent = off ? "Off" : "On";
+  document.body.classList.toggle("off", off);
+}
+chrome.storage.local.get(OFF).then((o) => showPower(!!o[OFF]));
+$("power").addEventListener("change", (e) => {
+  showPower(!e.target.checked);
+  chrome.storage.local.set({ [OFF]: !e.target.checked });
+});

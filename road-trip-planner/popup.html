@@ -8,6 +8,10 @@
 <body>
   <header>
     <h1>My road trips</h1>
+    <label class="switch" title="Turn the planner on or off on Google Maps. Your trips are kept.">
+      <span id="powertxt">On</span>
+      <input type="checkbox" id="power" role="switch"><i></i>
+    </label>
   </header>
   <main>
     <p class="msg" id="msg" hidden></p>
@@ -18,9 +22,7 @@
     </p>
   </main>
   <footer>
-    <button id="export">Export all</button>
-    <button id="import">Import…</button>
-    <input type="file" id="file" accept=".json,application/json" hidden>
+    <button id="settings" title="Export or import trips, and map settings">⚙ Settings · export &amp; import</button>
   </footer>
   <script src="core.js"></script>
   <script src="popup.js"></script>

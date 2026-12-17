@@ -217,7 +217,8 @@
       start: d.start || "",
       leave: d.leave || "07:00",
       maxHours: +d.maxHours || 0,
-      stops: {},     // stop id -> { placeId, lat, lng, name, nights, leave, seen }
+      stops: {},     // stop id -> { placeId, lat, lng, name, nights, leave, seen, note }
+      driveNotes: {}, // "<from stop id>><to stop id>" -> your notes about that drive
       order: [],     // stop ids in the route's current order
       nextStop: 1,
       gen: 0,
@@ -550,6 +551,34 @@
     h = h % 12 || 12;
     return `${h}:${pad(m)} ${ap}`;
   }
+  // A short name for a stop's bubble: a street address becomes its town
+  // ("775 N 1st St, Breese, IL 62230, USA" -> "Breese"); a named place keeps
+  // its own name ("Glacier National Park", "Big Badlands Overlook, Interior,
+  // SD" -> "Big Badlands Overlook"); coordinates stay as they are.
+  const PLUS_CODE = /^[23456789CFGHJMPQRVWX]{4,8}\+[23456789CFGHJMPQRVWX]{0,3}\s*/i;
+  function shortPlaceName(name) {
+    const s = String(name || "").trim();
+    if (/^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(s)) return s;
+    const parts = s.split(",").map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return s;
+    const first = parts[0];
+    if (PLUS_CODE.test(first)) {
+      const rest = first.replace(PLUS_CODE, "").trim();
+      return rest || parts[1] || first;
+    }
+    const street = /^\d+[a-z]?(-\d+)?\s+\S/i.test(first) || /^[NSEW]\d+\s+\S/i.test(first) ||
+      /^(P\.?\s?O\.?\s+Box|Rural Route|R\.?R\.?\s*\d|HC\s*\d)/i.test(first);
+    if (!street) return first;
+    for (let k = 1; k < parts.length; k++) {
+      const p = parts[k];
+      if (/^(apt|apartment|suite|ste|unit|bldg|building|floor|fl|room|rm|lot|#)\b\.?|^#/i.test(p)) continue;
+      if (/^\d/.test(p)) continue;                       // a ZIP or a second number
+      if (/^[A-Z]{2}(\s+[\dA-Z -]{3,10})?$/.test(p)) continue; // "IL 62230", "IL"
+      return p;
+    }
+    return first;
+  }
+
   const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
 
   // =========================================================================
@@ -689,6 +718,316 @@
     const z = a <= 100 ? a * 0.0025 : 0.25 + 0.0625 * Math.log2(a / 100);
     return -Math.sign(d) * Math.min(z, 1);
   }
+  // Inverse of worldToScreen.
+  function screenToWorld(cam, sx, sy, cx, cy) {
+    const W = worldSize(cam.zoom);
+    const x = cam.x + (sx - cx) / W;
+    return [x - Math.floor(x), cam.y + (sy - cy) / W];
+  }
+
+  // =========================================================================
+  // 6b. Bubble layout: which side of the route, and no overlaps
+  // =========================================================================
+
+  // Stop bubbles go on one side of the route and drive bubbles on the other:
+  // above / below when the stops spread out more east-west than north-south,
+  // left / right otherwise. points: world (or screen) [x, y] of the stops.
+  function bubbleSides(points) {
+    const ps = (points || []).filter(Boolean);
+    if (ps.length < 2) return { stop: "up", drive: "down" };
+    // Unwrap across the date line so a Pacific crossing isn't "wide".
+    const x0 = ps[0][0];
+    const xs = ps.map((p) => { let d = p[0] - x0; if (d > 0.5) d -= 1; else if (d < -0.5) d += 1; return x0 + d; });
+    const w = Math.max(...xs) - Math.min(...xs);
+    const h = Math.max(...ps.map((p) => p[1])) - Math.min(...ps.map((p) => p[1]));
+    return w >= h ? { stop: "up", drive: "down" } : { stop: "left", drive: "right" };
+  }
+
+  // ---- Placing bubbles -------------------------------------------------------
+  // A bubble's card sits `dist` px from its point in one of 8 directions, with a
+  // pointer line from the point to the card. The card touches the line at its
+  // edge or corner facing the point (DIR_ATTACH: that spot as a fraction of the
+  // card's width and height).
+  const S2 = Math.SQRT1_2;
+  const DIR_V = {
+    up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0],
+    "up-right": [S2, -S2], "up-left": [-S2, -S2], "down-right": [S2, S2], "down-left": [-S2, S2]
+  };
+  const DIR_ATTACH = {
+    up: [0.5, 1], down: [0.5, 0], left: [1, 0.5], right: [0, 0.5],
+    "up-right": [0, 1], "up-left": [1, 1], "down-right": [0, 0], "down-left": [1, 0]
+  };
+  const DIRS = Object.keys(DIR_V);
+  function bubbleBox(it, dir, dist) {
+    const [ux, uy] = DIR_V[dir], [fx, fy] = DIR_ATTACH[dir];
+    const ax = it.x + ux * dist, ay = it.y + uy * dist;
+    const left = ax - fx * it.w, top = ay - fy * it.h;
+    return { left, top, right: left + it.w, bottom: top + it.h, ax, ay };
+  }
+  const rectsOverlap = (a, b, pad) =>
+    a.left < b.right + pad && a.right > b.left - pad && a.top < b.bottom + pad && a.bottom > b.top - pad;
+  function rectGap(a, b) {
+    const dx = Math.max(0, a.left - b.right, b.left - a.right), dy = Math.max(0, a.top - b.bottom, b.top - a.bottom);
+    return Math.hypot(dx, dy);
+  }
+  // Does the line from (x1, y1) to (x2, y2) pass through rectangle r (grown by pad)?
+  function segHitsRect(x1, y1, x2, y2, r, pad) {
+    const L = r.left - pad, R = r.right + pad, T = r.top - pad, B = r.bottom + pad;
+    let t0 = 0, t1 = 1;
+    const dx = x2 - x1, dy = y2 - y1;
+    for (const [p, q] of [[-dx, x1 - L], [dx, R - x1], [-dy, y1 - T], [dy, B - y1]]) {
+      if (p === 0) { if (q < 0) return false; continue; }
+      const t = q / p;
+      if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
+      else { if (t < t0) return false; if (t < t1) t1 = t; }
+    }
+    return t1 - t0 > 1e-6;
+  }
+  // How much each direction costs for a stop bubble: its trip-wide side is free,
+  // the diagonals next to it cost a little, the rest a lot (only used to keep a
+  // line off another bubble).
+  function stopDirCosts(side) {
+    const s = DIR_V[side] || DIR_V.up;
+    return DIRS.map((d) => [d, Math.round(250 * (1 - (DIR_V[d][0] * s[0] + DIR_V[d][1] * s[1])))]);
+  }
+  // Drive bubbles go beside the road, across it: road = the road's direction
+  // at the dot. Across the road is free, along it costs; `side` (the trip-wide
+  // drive side) and then "right" break ties.
+  function driveDirCosts(road, side) {
+    const len = Math.hypot(road[0], road[1]) || 1;
+    const nx = -road[1] / len, ny = road[0] / len;
+    const s = DIR_V[side] || DIR_V.down;
+    return DIRS.map((d) => {
+      const [ux, uy] = DIR_V[d];
+      const across = Math.abs(ux * nx + uy * ny);
+      return [d, Math.round(90 * (1 - across) - 5 * (ux * s[0] + uy * s[1]) - 3 * ux)];
+    });
+  }
+
+  // Places every bubble. Rules, strongest first: cards never overlap; no
+  // pointer line runs across another card; cards don't cover pins, drive dots
+  // or the route line; cards keep some room from each other (drive bubbles end
+  // up in the free space between stop bubbles); then the cheapest direction and
+  // the shortest line. Stops are placed first, then drives.
+  //   items: [{ x, y, w, h, base, kind: "stop" | "drive", dirs: [[dir, cost]],
+  //             visible, order, prev: { dir, dist } (last placement, to keep
+  //             bubbles from hopping), between: [k1, k2] (a drive's two stops) }]
+  //   opts: { obstacles: [{ left, top, right, bottom, owner }], route: [[x, y]],
+  //           bounds: { left, top, right, bottom }, avoid: [rects] }
+  // Returns per item null (hidden) or { dir, dist, ax, ay, fx, fy } with
+  // (ax, ay) the card's touch point relative to the bubble's point.
+  function layoutBubbles(items, opts) {
+    const o = Object.assign({ gap: 4, step: 6, steps: 32, clear: 34 }, opts);
+    const CELL = 24, grid = new Map();
+    for (const p of o.route || []) {
+      const key = Math.floor(p[0] / CELL) + "," + Math.floor(p[1] / CELL);
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(p);
+    }
+    const routeIn = (b) => {
+      let n = 0;
+      for (let cx = Math.floor(b.left / CELL); cx <= Math.floor(b.right / CELL); cx++) {
+        for (let cy = Math.floor(b.top / CELL); cy <= Math.floor(b.bottom / CELL); cy++) {
+          const a = grid.get(cx + "," + cy);
+          if (a) for (const p of a) if (p[0] >= b.left && p[0] <= b.right && p[1] >= b.top && p[1] <= b.bottom) n++;
+        }
+      }
+      return n;
+    };
+    const out = items.map(() => null);
+    const order = items.map((_, k) => k).filter((k) => items[k].visible)
+      .sort((a, b) => ((items[a].kind === "drive") - (items[b].kind === "drive")) || ((items[a].order || 0) - (items[b].order || 0)));
+    // What it costs to put item k's card at (dir, dist), with the cards in
+    // `others` where they are.
+    const costOf = (k, dir, dc, dist, others) => {
+      const it = items[k];
+      const b = bubbleBox(it, dir, dist);
+      let cost = dc + (dist - it.base) * (it.kind === "drive" ? 1 : 1.4);
+      for (const j of others) {
+        const p = out[j], q = items[j];
+        if (rectsOverlap(b, p.box, o.gap)) cost += 10000;
+        else {
+          const d = rectGap(b, p.box);
+          if (d < o.clear) cost += (o.clear - d) * (q.kind !== it.kind ? 2.5 : 1.5);
+        }
+        if (segHitsRect(it.x, it.y, b.ax, b.ay, p.box, 1)) cost += 4000;
+        if (segHitsRect(q.x, q.y, p.box.ax, p.box.ay, b, 1)) cost += 4000;
+      }
+      for (const ob of o.obstacles || []) if (rectsOverlap(b, ob, 1)) cost += 3000;
+      cost += routeIn(b) * (it.kind === "drive" ? 5 : 3);
+      if (o.bounds) {
+        const B = o.bounds;
+        cost += 12 * (Math.max(0, B.left - b.left) + Math.max(0, b.right - B.right) + Math.max(0, B.top - b.top) + Math.max(0, b.bottom - B.bottom));
+      }
+      for (const av of o.avoid || []) if (rectsOverlap(b, av, 0)) cost += 600;
+      // A drive bubble looks best between its two stops' bubbles.
+      if (it.between) {
+        const A = out[it.between[0]], Bq = out[it.between[1]];
+        if (A && Bq) {
+          const mx = (A.box.left + A.box.right + Bq.box.left + Bq.box.right) / 4;
+          const my = (A.box.top + A.box.bottom + Bq.box.top + Bq.box.bottom) / 4;
+          cost += 0.35 * Math.hypot((b.left + b.right) / 2 - mx, (b.top + b.bottom) / 2 - my);
+        }
+      }
+      if (it.prev && it.prev.dir === dir) cost -= Math.abs(it.prev.dist - dist) < 0.5 ? 30 : 20;
+      return { cost, b };
+    };
+    const place = (k, others) => {
+      const it = items[k];
+      let best = null;
+      for (const [dir, dc] of it.dirs) {
+        for (let s = 0; s <= o.steps; s++) {
+          const dist = it.base + s * o.step;
+          // Only gets dearer from here.
+          if (best && dc + (dist - it.base) * (it.kind === "drive" ? 1 : 1.4) - 30 >= best.cost) break;
+          const c = costOf(k, dir, dc, dist, others);
+          if (!best || c.cost < best.cost) best = { cost: c.cost, dir, dist, b: c.b };
+        }
+      }
+      const [fx, fy] = DIR_ATTACH[best.dir];
+      out[k] = { dir: best.dir, dist: best.dist, ax: best.b.ax - it.x, ay: best.b.ay - it.y, fx, fy, box: best.b, cost: best.cost };
+    };
+    // One at a time first (stops, then drives), then a few rounds where each
+    // card moves to its best spot given where all the others ended up.
+    order.forEach((k, n) => place(k, order.slice(0, n)));
+    for (let round = 0; round < (o.rounds == null ? 3 : o.rounds); round++) {
+      let moved = false;
+      for (const k of order) {
+        const was = out[k];
+        place(k, order.filter((j) => j !== k));
+        if (out[k].dir !== was.dir || out[k].dist !== was.dist) moved = true;
+      }
+      if (!moved) break;
+    }
+    return out;
+  }
+
+  // =========================================================================
+  // 6c. Finding the road on Google's map (for the drive bubbles)
+  // =========================================================================
+  // Google doesn't share the route's shape, but it draws the chosen route as a
+  // violet-blue line (#4008f8 with a dark #200088 edge, Dec 2026) on its map
+  // canvas. We read that picture (locally; nothing is sent anywhere), follow
+  // the line from one stop to the next, and put the drive bubble halfway along.
+
+  function isRouteColor(r, g, b) {
+    return b >= 110 && g <= 70 && r <= 120 && b > r * 1.7 && b - g > 90;
+  }
+  // RGBA pixels -> 1 where the route is drawn.
+  function routeMask(rgba, w, h) {
+    const m = new Uint8Array(w * h);
+    for (let i = 0, p = 0; i < m.length; i++, p += 4) {
+      if (rgba[p + 3] > 128 && isRouteColor(rgba[p], rgba[p + 1], rgba[p + 2])) m[i] = 1;
+    }
+    return m;
+  }
+
+  // Distance (in px, x10) from every pixel to the nearest route pixel.
+  function distanceToMask(mask, w, h) {
+    const INF = 65535;
+    const d = new Uint16Array(w * h);
+    for (let i = 0; i < d.length; i++) d[i] = mask[i] ? 0 : INF;
+    const relax = (i, j, c) => { const v = d[j] + c; if (v < d[i]) d[i] = v; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      if (x > 0) relax(i, i - 1, 10);
+      if (y > 0) { relax(i, i - w, 10); if (x > 0) relax(i, i - w - 1, 14); if (x < w - 1) relax(i, i - w + 1, 14); }
+    }
+    for (let y = h - 1; y >= 0; y--) for (let x = w - 1; x >= 0; x--) {
+      const i = y * w + x;
+      if (x < w - 1) relax(i, i + 1, 10);
+      if (y < h - 1) { relax(i, i + w, 10); if (x < w - 1) relax(i, i + w + 1, 14); if (x > 0) relax(i, i + w - 1, 14); }
+    }
+    return d;
+  }
+
+  // For each leg [ax, ay, bx, by] (pixels in the mask), follows the drawn route
+  // from near a to near b. Returns per leg { mid: the point halfway along it, on
+  // the line; path: points along the line every ~5 px, from a to b; at: mid's
+  // index in path }, or null where the line can't be followed. Small gaps (icons drawn on the
+  // route, the stop markers) are bridged.
+  function traceLegs(mask, w, h, legs, opts) {
+    const o = Object.assign({ band: 12, endRadius: 18, snap: 14 }, opts);
+    const dist = distanceToMask(mask, w, h);
+    const band = o.band * 10;
+    const N = w * h;
+    const parent = new Int32Array(N);
+    const queue = new Int32Array(N);
+    const cost = new Int32Array(N);
+    const NB = 14 + band + 2; // more buckets than the dearest single step
+    const inside = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+    const nearest = (x, y, r) => {
+      let best = null, bd = Infinity;
+      for (let yy = Math.max(0, y - r); yy <= Math.min(h - 1, y + r); yy++) {
+        for (let xx = Math.max(0, x - r); xx <= Math.min(w - 1, x + r); xx++) {
+          if (!mask[yy * w + xx]) continue;
+          const dd = (xx - x) * (xx - x) + (yy - y) * (yy - y);
+          if (dd < bd) { bd = dd; best = [xx, yy]; }
+        }
+      }
+      return best;
+    };
+    return legs.map(([ax, ay, bx, by]) => {
+      ax = Math.round(ax); ay = Math.round(ay); bx = Math.round(bx); by = Math.round(by);
+      if (!inside(ax, ay) || !inside(bx, by)) return null;
+      parent.fill(-1);
+      let qh = 0, qt = 0;
+      const R = o.endRadius, R2 = R * R;
+      for (let y = Math.max(0, ay - R); y <= Math.min(h - 1, ay + R); y++) {
+        for (let x = Math.max(0, ax - R); x <= Math.min(w - 1, ax + R); x++) {
+          const i = y * w + x;
+          if ((x - ax) * (x - ax) + (y - ay) * (y - ay) <= R2 && mask[i]) { parent[i] = -2; queue[qt++] = i; }
+        }
+      }
+      if (!qt) return null;
+      // Cheapest path (Dial's algorithm): a step costs its length (10 or 14)
+      // plus how far it is off the drawn line, so the path keeps to the line
+      // and only leaves it to cross a gap.
+      cost.fill(0x7fffffff);
+      const buckets = Array.from({ length: NB }, () => []);
+      for (let k = 0; k < qt; k++) { cost[queue[k]] = 0; buckets[0].push(queue[k]); }
+      let found = -1, pending = qt, c = 0;
+      while (pending > 0 && found < 0) {
+        const bucket = buckets[c % NB];
+        while (bucket.length) {
+          const i = bucket.pop();
+          pending--;
+          if (cost[i] !== c) continue; // a cheaper way here was found already
+          const x = i % w, y = (i - x) / w;
+          if ((x - bx) * (x - bx) + (y - by) * (y - by) <= R2 && mask[i] &&
+              (x - ax) * (x - ax) + (y - ay) * (y - ay) > R2) { found = i; break; }
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            if (!dx && !dy) continue;
+            const nx = x + dx, ny = y + dy;
+            if (!inside(nx, ny)) continue;
+            const j = ny * w + nx;
+            if (dist[j] > band) continue;
+            const nc = c + (dx && dy ? 14 : 10) + dist[j];
+            if (nc < cost[j]) { cost[j] = nc; parent[j] = i; buckets[nc % NB].push(j); pending++; }
+          }
+        }
+        c++;
+      }
+      if (found < 0) return null;
+      const path = [];
+      for (let i = found; i >= 0; i = parent[i]) path.push(i);
+      let total = 0;
+      const seg = [0];
+      for (let k = 1; k < path.length; k++) {
+        const a = path[k - 1], b = path[k];
+        total += Math.hypot((a % w) - (b % w), Math.floor(a / w) - Math.floor(b / w));
+        seg.push(total);
+      }
+      let k = 0;
+      while (k < seg.length - 1 && seg[k] < total / 2) k++;
+      const mx = path[k] % w, my = Math.floor(path[k] / w);
+      const pts = [];
+      for (let q = 0; q < path.length; q += 5) pts.push([path[q] % w, Math.floor(path[q] / w)]);
+      return { mid: nearest(mx, my, o.snap) || [mx, my], path: pts.reverse(), at: Math.round((path.length - 1 - k) / 5) };
+    });
+  }
+  // Just the halfway points (see traceLegs).
+  const traceLegMidpoints = (mask, w, h, legs, opts) => traceLegs(mask, w, h, legs, opts).map((r) => r && r.mid);
 
   // =========================================================================
   // 7. Saved trips: summaries, export and import
@@ -827,9 +1166,10 @@
     tzOffset, zonedToUtc, dateIn, addDays, daysBetween, nextAt, computeSchedule, chainSchedules, fullDays,
     weekBars, DOW,
     validDate, validTime,
-    fmtDur, fmtMiles, fmtDay, fmtTime, fmtWhen, fmtDateStr, fmtClock, letter,
+    fmtDur, fmtMiles, fmtDay, fmtTime, fmtWhen, fmtDateStr, fmtClock, letter, shortPlaceName,
     DUR_RE, parseDurationText, collectDurationItems, pickLegTotals,
-    toWorld, worldSize, cameraFromView, worldToScreen, panBy, zoomAround, wheelZoomDelta,
+    toWorld, worldSize, cameraFromView, worldToScreen, screenToWorld, panBy, zoomAround, wheelZoomDelta,
+    bubbleSides, layoutBubbles, bubbleBox, segHitsRect, stopDirCosts, driveDirCosts, DIR_V, isRouteColor, routeMask, distanceToMask, traceLegs, traceLegMidpoints,
     tripSummary, stopsLine, newGroup, legLabel, repairGroups, groupSummary, exportBundle, readImport, mergeImport
   };
   if (typeof module !== "undefined" && module.exports) module.exports = RTPCore;

@@ -9,6 +9,17 @@
 const OSRM = "https://router.project-osrm.org/route/v1/driving/";
 const NOMINATIM = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=";
 const TRIP = "rtp.trip.";
+const OFF = "rtp.off"; // the on/off switch (settings page, popup)
+
+// "OFF" on the toolbar icon while the planner is switched off.
+function showOff(v) {
+  chrome.action.setBadgeText({ text: v ? "OFF" : "" });
+  chrome.action.setBadgeBackgroundColor({ color: "#5f6368" });
+}
+chrome.storage.local.get(OFF).then((o) => showOff(!!o[OFF]));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes[OFF]) showOff(!!changes[OFF].newValue);
+});
 
 let lastGeocode = 0;
 

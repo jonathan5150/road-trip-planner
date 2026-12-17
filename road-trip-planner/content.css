@@ -41,7 +41,28 @@
 .rtp-btn:hover { background: rgba(255, 255, 255, 0.3); }
 .rtp-min { font-size: 15px; line-height: 1; padding: 2px 9px 4px; }
 .rtp-collapsed .rtp-body { display: none; }
-.rtp-body { padding: 10px 14px 12px; overflow-y: auto; }
+.rtp-body { padding: 10px 14px 12px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
+
+/* Resize: drag an edge or corner (double-click one for the normal size). */
+.rtp-rz { position: absolute; z-index: 3; touch-action: none; }
+.rtp-rz-n, .rtp-rz-s { left: 12px; right: 12px; height: 5px; cursor: ns-resize; }
+.rtp-rz-n { top: 0; }
+.rtp-rz-s { bottom: 0; }
+.rtp-rz-e, .rtp-rz-w { top: 12px; bottom: 12px; width: 5px; cursor: ew-resize; }
+.rtp-rz-e { right: 0; }
+.rtp-rz-w { left: 0; }
+.rtp-rz-ne, .rtp-rz-nw, .rtp-rz-se, .rtp-rz-sw { width: 12px; height: 12px; }
+.rtp-rz-ne { top: 0; right: 0; cursor: nesw-resize; }
+.rtp-rz-sw { bottom: 0; left: 0; cursor: nesw-resize; }
+.rtp-rz-nw { top: 0; left: 0; cursor: nwse-resize; }
+.rtp-rz-se { bottom: 0; right: 0; cursor: nwse-resize; }
+/* a small grip in the bottom-right corner */
+.rtp-rz-se::after {
+  content: ""; position: absolute; right: 3px; bottom: 3px; width: 7px; height: 7px;
+  background: linear-gradient(135deg, transparent 45%, #bdc1c6 45%, #bdc1c6 55%, transparent 55%, transparent 70%, #bdc1c6 70%, #bdc1c6 80%, transparent 80%);
+}
+.rtp-collapsed .rtp-rz:not(.rtp-rz-e):not(.rtp-rz-w) { display: none; }
+.rtp-resizing, .rtp-resizing * { user-select: none; }
 
 /* Saved-trip bar */
 .rtp-savebar {
@@ -204,20 +225,22 @@
   text-decoration: underline;
 }
 
-/* ---- Bubbles floating above each stop on the map ----
-   .rtp-bubble sits exactly on the stop (moved with transform every frame);
-   .rtp-b-box is the visible card, lifted above Google's pin. */
+/* ---- Bubbles on the map ----
+   .rtp-bubble sits exactly on its point (moved with transform every frame);
+   .rtp-b-box is the visible card, placed by content.js (placeBubbles) in one of
+   8 directions (class rtp-d-up, rtp-d-down-left, …). .rtp-b-stem is the pointer
+   line from the point to the card, also set by content.js. */
 .rtp-bubbles { position: fixed; inset: 0; pointer-events: none; z-index: 1000; transition: opacity 0.12s; }
 .rtp-bubbles.rtp-hidden { opacity: 0 !important; }
+.rtp-bubbles.rtp-hidden .rtp-b-box { pointer-events: none; }
 .rtp-bubbles.rtp-off { display: none; }
-.rtp-bubble { position: absolute; left: 0; top: 0; will-change: transform; --base: 16px; --lift: 0px; }
-.rtp-last { --base: 40px; }     /* clear Google's tall red pin at the destination */
-.rtp-drive { --base: 10px; }
+.rtp-bubble { position: absolute; left: 0; top: 0; will-change: transform; }
+.rtp-bubble.rtp-open { z-index: 10; }
 .rtp-b-box {
+  --card: #fff;
   position: absolute;
   left: 0; top: 0;
-  transform: translate(-50%, calc(-100% - var(--base) - var(--lift)));
-  background: #fff;
+  background: var(--card);
   color: #1f2328;
   border-radius: 8px;
   padding: 4px 7px 4px;
@@ -225,26 +248,25 @@
   font: 11px/1.25 "Google Sans", Roboto, Arial, sans-serif;
   white-space: nowrap;
   text-align: left;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: width 0.22s ease, height 0.22s ease, background-color 0.22s ease, box-shadow 0.22s ease;
 }
-.rtp-b-box::after {
-  content: "";
-  position: absolute;
-  left: 50%; bottom: -6px;
-  margin-left: -6px;
-  border: 6px solid transparent;
-  border-bottom: 0;
-  border-top-color: #fff;
-}
-/* The pointer line, shown when a bubble is lifted to stay clear of another. */
+.rtp-b-box:hover { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.38); }
+/* The little pointer on the card, toward the point (the four straight
+   directions; on a diagonal the line meets the card's corner). */
+.rtp-b-box::after { content: ""; position: absolute; border: 6px solid transparent; }
+.rtp-d-up .rtp-b-box::after { left: 50%; bottom: -6px; margin-left: -6px; border-bottom: 0; border-top-color: var(--card); }
+.rtp-d-down .rtp-b-box::after { left: 50%; top: -6px; margin-left: -6px; border-top: 0; border-bottom-color: var(--card); }
+.rtp-d-left .rtp-b-box::after { top: 50%; right: -6px; margin-top: -6px; border-right: 0; border-left-color: var(--card); }
+.rtp-d-right .rtp-b-box::after { top: 50%; left: -6px; margin-top: -6px; border-left: 0; border-right-color: var(--card); }
+/* The pointer line: from the exact point to (just under) the card. */
 .rtp-b-stem {
-  position: absolute;
-  left: -1px; width: 2px;
-  top: calc(6px - var(--base) - var(--lift));
-  height: var(--lift);
-  background: #5f6368;
-  border-radius: 1px;
+  position: absolute; left: 0; top: -1px; height: 2px; width: 0;
+  transform-origin: 0 50%;
+  background: #5f6368; border-radius: 1px; pointer-events: none;
 }
-.rtp-drive::before { /* a dot on the route where a drive bubble points */
+.rtp-drive::before { /* a dot on the road where a drive bubble points */
   content: "";
   position: absolute;
   left: -4px; top: -4px;
@@ -253,10 +275,13 @@
   background: #fff;
   border: 2px solid #5f6368;
   box-sizing: border-box;
+  z-index: 1;
 }
 .rtp-b-main { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; }
-.rtp-stop-b .rtp-b-box { width: 165px; } /* = the row columns below */
-.rtp-stop-b .rtp-b-main { min-height: 25px; }
+/* Stop card: name over Arrive/Leave on the left, the week chart on the right. */
+.rtp-b-stopcard { display: flex; align-items: center; gap: 6px; }
+.rtp-b-left { width: 165px; } /* = the row columns below */
+.rtp-stop-b .rtp-b-main { min-height: 18px; }
 .rtp-b-letter {
   flex: none;
   min-width: 16px;
@@ -271,6 +296,17 @@
 .rtp-b-letter.rtp-b-route { background: #5f6368; }
 .rtp-b-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .rtp-b-dur { flex: 1; }
+.rtp-b-noteic {
+  flex: none;
+  width: 14px; height: 14px;
+  border-radius: 3px;
+  background: #fbe38a;
+  color: #7a5900;
+  font-size: 10px;
+  line-height: 14px;
+  text-align: center;
+  font-weight: 700;
+}
 /* Arrive / Leave: one row each, label, weekday, date and time in even columns. */
 .rtp-b-rows {
   display: grid;
@@ -287,13 +323,98 @@
 .rtp-b-lv { color: #0b5323; }
 .rtp-b-road { color: #b06000; font-size: 10.5px; font-weight: 500; margin-top: 1px; }
 /* Week chart: 7 bars, Sunday first, midnight at the bottom; blue = time spent.
-   Several weeks share one spot and fade into each other. */
-.rtp-wk-wrap { flex: none; display: grid; font-weight: 400; }
-.rtp-wk { grid-area: 1 / 1; display: flex; gap: 1px; }
-.rtp-wk-multi .rtp-wk { opacity: 0; transition: opacity 0.5s; }
-.rtp-wk-multi .rtp-wk.rtp-on { opacity: 1; }
-.rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 8px; }
-.rtp-wk-bar { position: relative; width: 8px; height: 16px; background: #e3e5e8; border-radius: 1px; overflow: hidden; }
-.rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; }
-.rtp-wk-day span { font-size: 7px; line-height: 9px; color: #5f6368; font-weight: 600; }
+   A stay across several weeks draws every week; one week at a time is bright
+   (its days and blue), the others stay faded, taking turns every 2 s. Gold
+   line = when the trip starts (first stop) or ends (last stop). */
+.rtp-wk-wrap { flex: none; display: flex; gap: 1px; font-weight: 400; }
+.rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 7px; }
+.rtp-wk-bar { position: relative; width: 7px; height: 30px; background: #e3e5e8; border-radius: 1px; overflow: hidden; transition: background-color 0.5s; }
+.rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; transition: opacity 0.5s; }
+.rtp-wk-bar i.rtp-wk-dim { opacity: 0.3; }
+.rtp-wk-bar i.rtp-wk-mark { background: #f9ab00; min-height: 2px; transform: translateY(50%); }
+.rtp-wk-day span { font-size: 7px; line-height: 9px; color: #5f6368; font-weight: 600; transition: opacity 0.5s; }
+.rtp-wk-day.rtp-wk-off .rtp-wk-bar { background: #eff1f3; }
+.rtp-wk-day.rtp-wk-off span { opacity: 0.35; }
 
+/* Notepad: a clicked bubble grows into a small lined note. */
+.rtp-open .rtp-b-box {
+  --card: #fff8c5;
+  cursor: default;
+  white-space: normal;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
+  overflow: hidden;
+}
+.rtp-open .rtp-b-box::after { display: none; }
+.rtp-open .rtp-b-card { display: none; }
+.rtp-b-pad { display: flex; flex-direction: column; height: 100%; gap: 4px; animation: rtp-pad-in 0.22s ease; }
+.rtp-closing .rtp-b-pad { opacity: 0; transition: opacity 0.12s; }
+@keyframes rtp-pad-in { from { opacity: 0; } to { opacity: 1; } }
+.rtp-pad-head { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; color: #5c4400; }
+.rtp-pad-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rtp-pad-x {
+  border: 0; background: none; padding: 0 2px; margin: -2px -2px 0 0;
+  font: 700 16px/1 Arial, sans-serif; color: #8a6d00; cursor: pointer;
+}
+.rtp-pad-x:hover { color: #3c2f00; }
+.rtp-pad-text {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  box-sizing: border-box;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 0 2px;
+  background: repeating-linear-gradient(to bottom, transparent 0, transparent 17px, #e9d98a 17px, #e9d98a 18px);
+  background-attachment: local;
+  font: 12px/18px "Google Sans", Roboto, Arial, sans-serif;
+  color: #2b2300;
+}
+.rtp-pad-text::placeholder { color: #a8964e; }
+.rtp-pad-foot { display: flex; align-items: center; gap: 6px; }
+.rtp-pad-where { flex: 1; min-width: 0; font-size: 9.5px; line-height: 1.2; color: #8a7425; }
+.rtp-pad-done {
+  border: 0; border-radius: 12px; padding: 2px 10px;
+  background: #e8b400; color: #fff; font: 600 11px/16px "Google Sans", Roboto, Arial, sans-serif; cursor: pointer;
+}
+.rtp-pad-done:hover { background: #cc9e00; }
+
+/* ---- Start date: our own calendar ---- */
+.rtp-datebox { position: relative; display: block; }
+.rtp-datebox .rtp-start { padding-right: 28px; }
+.rtp-start::-webkit-calendar-picker-indicator { display: none; }
+.rtp-calbtn {
+  position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+  border: 0; background: none; padding: 3px; border-radius: 4px;
+  color: #5f6368; cursor: pointer; display: flex;
+}
+.rtp-calbtn:hover { background: #f1f3f4; color: #1a73e8; }
+.rtp-calbtn:disabled { color: #bdc1c6; cursor: default; background: none; }
+.rtp-cal {
+  position: fixed;
+  z-index: 2147483001;
+  width: 232px;
+  padding: 8px;
+  background: #fff;
+  color: #1f2328;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
+  font: 12px/1.3 "Google Sans", Roboto, Arial, sans-serif;
+  box-sizing: border-box;
+}
+.rtp-cal[hidden] { display: none; }
+.rtp-cal button { font: inherit; cursor: pointer; }
+.rtp-cal-head { display: flex; align-items: center; margin-bottom: 4px; }
+.rtp-cal-title { flex: 1; text-align: center; font-weight: 600; font-size: 13px; }
+.rtp-cal-nav { border: 0; background: none; width: 28px; height: 28px; border-radius: 50%; font-size: 18px !important; line-height: 1; color: #3c4043; }
+.rtp-cal-nav:hover { background: #f1f3f4; }
+.rtp-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; text-align: center; }
+.rtp-cal-grid > span { font-size: 10px; font-weight: 600; color: #80868b; padding: 2px 0; }
+.rtp-cal-d { border: 0; background: none; height: 28px; border-radius: 50%; color: #1f2328; padding: 0; }
+.rtp-cal-d:hover { background: #e8f0fe; }
+.rtp-cal-out { color: #bdc1c6; }
+.rtp-cal-today { box-shadow: inset 0 0 0 1px #1a73e8; color: #1a73e8; font-weight: 600; }
+.rtp-cal-sel, .rtp-cal-sel:hover { background: #1a73e8; color: #fff; font-weight: 600; box-shadow: none; }
+.rtp-cal-foot { display: flex; justify-content: flex-end; margin-top: 4px; }
+.rtp-cal-today-btn { border: 1px solid #dadce0; background: #fff; color: #1a73e8; border-radius: 14px; padding: 2px 10px; font-size: 12px; font-weight: 500; }
+.rtp-cal-today-btn:hover { background: #f1f6fe; }

@@ -30,8 +30,9 @@
   }
   const TRIP = "rtp.trip.";            // + id -> one route's record (see core.newTrip)
   const GROUP = "rtp.group.";          // + id -> saved trip: name and its legs (core.newGroup)
-  const UI = "rtp.ui";                 // { pos, collapsed, bubblesOff, placed }
-  const DEFAULTS = "rtp.defaults";     // last used { start, leave, maxHours }
+  const UI = "rtp.ui";                 // { pos, size: { w, h }, collapsed, bubblesOff, placed }
+  const DEFAULTS = "rtp.defaults";     // last used { start, leave }
+  const OFF = "rtp.off";               // true: switched off (settings page / popup); trips are kept
 
   async function loadAll() {
     const all = await store.get(null);
@@ -57,6 +58,7 @@
   let geo = {};           // stop id -> guessed coordinates for text-only stops
   let loadToken = 0;
   let autoReading = false;
+  let off = null;         // the on/off switch: null until read, then true / false
 
   // ---- Saving ------------------------------------------------------------------
   let saveTimer = null;
@@ -86,7 +88,7 @@
 
   function rememberDefaults() {
     if (!trip) return;
-    store.set({ [DEFAULTS]: { start: trip.start, leave: trip.leave, maxHours: trip.maxHours } });
+    store.set({ [DEFAULTS]: { start: trip.start, leave: trip.leave } });
   }
 
   // Leave time and max driving are for the whole trip: copy them to its other legs.
@@ -121,6 +123,16 @@
   let listTimer = null;
   if (alive()) chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes[OFF]) setOff(!!changes[OFF].newValue);
+    // The settings page turned bubbles on or off, or reset the panel's spot.
+    if (changes[UI] && panel) {
+      const v = changes[UI].newValue || {};
+      const resetPos = ui.pos && !v.pos;
+      // (applyUi below also applies a size change, e.g. a reset from settings)
+      ui = Object.assign({}, v);
+      applyUi();
+      if (resetPos && panel.style.display !== "none") placePanelInitially();
+    }
     if (Object.keys(changes).some((k) => k.startsWith(TRIP) || k.startsWith(GROUP))) {
       clearTimeout(listTimer);
       listTimer = setTimeout(fillMyTrips, 300);
@@ -284,7 +296,7 @@
   window.addEventListener("keydown", () => { lastKey = Date.now(); }, true);
   const userTyping = () => {
     const a = document.activeElement;
-    return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.closest(".rtp-panel") && Date.now() - lastKey < 4000;
+    return a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && !a.closest(".rtp-panel, .rtp-bubbles, .rtp-cal") && Date.now() - lastKey < 4000;
   };
 
   // Opens Google's Details view for the selected route, reads it, goes back.
@@ -427,7 +439,7 @@
     const l = live ? legs : rec.legs;
     return {
       stops, legs: l && l.length === stops.length - 1 ? l : null,
-      start: rec.start, leave: rec.leave, maxHours: rec.maxHours, follow: !!rec.follow
+      start: rec.start, leave: rec.leave, maxHours: 0, follow: !!rec.follow
     };
   }
   // { cur: this leg's schedule, all: every leg's (or null), ids, k: this leg's index }
@@ -487,16 +499,8 @@
         </form>
         <label class="rtp-follow" hidden><input type="checkbox" class="rtp-follow-in"> <span class="rtp-follow-txt"></span></label>
         <div class="rtp-row">
-          <label>Start date <input type="date" class="rtp-start"></label>
-          <label>Leave at <input type="time" class="rtp-leave" step="300"></label>
-        </div>
-        <div class="rtp-row">
-          <label>Max driving per day
-            <select class="rtp-max">
-              <option value="0">No limit</option>
-              ${[4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((h) => `<option value="${h}">${h} hours</option>`).join("")}
-            </select>
-          </label>
+          <label>Start date <span class="rtp-datebox"><input type="date" class="rtp-start"><button type="button" class="rtp-calbtn" title="Pick a date" aria-label="Pick a date"><svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M1.5 6h13M5 1v3M11 1v3" stroke="currentColor" stroke-width="1.3" fill="none"/></svg></button></span></label>
+          <label>Default leave time <input type="time" class="rtp-leave" step="300"></label>
         </div>
         <div class="rtp-status"></div>
         <div class="rtp-list"></div>
@@ -508,14 +512,24 @@
     layer = document.createElement("div");
     layer.className = "rtp-bubbles";
     document.documentElement.appendChild(layer);
+    setupBubbleEvents();
 
     // Keep Google's keyboard shortcuts away from our inputs.
     for (const t of ["keydown", "keyup", "keypress"]) panel.addEventListener(t, (e) => e.stopPropagation());
 
+    // Typing a date takes effect as you type; the calendar (our own, see
+    // openCalendar) only changes the date when you click a day.
     $(".rtp-start").addEventListener("input", (e) => {
       if (trip.follow && legIndex() > 0) return;
-      trip.start = e.target.value; persist(); rememberDefaults(); refresh();
+      const v = e.target.value;
+      if (v && +v.slice(0, 4) < 1900) return; // still typing the year
+      setStart(v);
     });
+    $(".rtp-start").addEventListener("keydown", (e) => {
+      // Keys that would open Chrome's own picker open ours instead.
+      if (e.key === "F4" || (e.altKey && e.key === "ArrowDown") || e.key === " ") { e.preventDefault(); openCalendar(); }
+    });
+    $(".rtp-calbtn").addEventListener("click", () => (cal && !cal.hidden ? closeCalendar() : openCalendar()));
     $(".rtp-follow-in").addEventListener("change", (e) => {
       // Turning it off keeps the date it was following, as a starting point.
       if (!e.target.checked && !C.validDate(trip.start)) trip.start = schedule().startDate || "";
@@ -525,9 +539,6 @@
     $(".rtp-leave").addEventListener("input", (e) => {
       if (!C.validTime(e.target.value)) return;
       trip.leave = e.target.value; shareWithLegs({ leave: trip.leave }); persist(); rememberDefaults(); refresh();
-    });
-    $(".rtp-max").addEventListener("change", (e) => {
-      trip.maxHours = +e.target.value; shareWithLegs({ maxHours: trip.maxHours }); persist(); rememberDefaults(); refresh();
     });
     const list = $(".rtp-list");
     list.addEventListener("input", (e) => {
@@ -635,6 +646,14 @@
     });
 
     makeDraggable(panel, $(".rtp-head"));
+    // Drag any edge or corner to resize.
+    for (const e of ["n", "s", "e", "w", "ne", "nw", "se", "sw"]) {
+      const h = document.createElement("div");
+      h.className = "rtp-rz rtp-rz-" + e;
+      h.dataset.e = e;
+      panel.appendChild(h);
+    }
+    makeResizable(panel);
     store.get([UI, "rtp:pos", "rtp:collapsed", "rtp:bubblesOff"]).then((o) => {
       ui = o[UI] || {
         pos: o["rtp:pos"] && o["rtp:pos"].left != null ? o["rtp:pos"] : null,
@@ -653,7 +672,94 @@
     $(".rtp-min").title = ui.collapsed ? "Expand" : "Minimize";
     layer.classList.toggle("rtp-off", !!ui.bubblesOff);
     $(".rtp-toggle").textContent = ui.bubblesOff ? "Bubbles: off" : "Bubbles: on";
+    if (ui.bubblesOff) closeNotepad(true); else scheduleTrace(100);
+    applySize();
+    layoutGen++; placeBubbles();
   }
+
+  function setStart(v) {
+    if (!trip) return;
+    trip.start = v;
+    persist(); rememberDefaults(); refresh();
+  }
+
+  // ---- Start date calendar ---------------------------------------------------------
+  // Chrome's own date picker changes the date as soon as you flip to another
+  // month. This one only changes it when you click a day.
+  let cal = null, calMonth = "";  // calMonth: "YYYY-MM" on show
+  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  function ensureCalendar() {
+    if (cal) return;
+    cal = document.createElement("div");
+    cal.className = "rtp-cal";
+    cal.hidden = true;
+    document.documentElement.appendChild(cal);
+    for (const t of ["keydown", "keyup", "keypress"]) cal.addEventListener(t, (e) => e.stopPropagation());
+    cal.addEventListener("keydown", (e) => { if (e.key === "Escape") { closeCalendar(); $(".rtp-start").focus(); } });
+    cal.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      if (b.dataset.m) { calMonth = shiftMonth(calMonth, +b.dataset.m); renderCalendar(); return; }
+      if (b.dataset.d) {
+        closeCalendar();
+        const inp = $(".rtp-start");
+        inp.value = b.dataset.d;
+        setStart(b.dataset.d);
+      }
+    });
+    // A click anywhere else closes it.
+    document.addEventListener("pointerdown", (e) => {
+      if (cal.hidden || cal.contains(e.target) || e.target.closest(".rtp-calbtn")) return;
+      closeCalendar();
+    }, true);
+  }
+  function shiftMonth(ym, d) {
+    let [y, m] = ym.split("-").map(Number);
+    m += d;
+    while (m < 1) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    return `${y}-${String(m).padStart(2, "0")}`;
+  }
+  function renderCalendar() {
+    const [y, m] = calMonth.split("-").map(Number);
+    const first = `${calMonth}-01`;
+    const startDay = C.addDays(first, -new Date(Date.UTC(y, m - 1, 1)).getUTCDay());
+    const sel = trip && C.validDate(trip.start) ? trip.start : "", today = todayStr();
+    const title = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+    let days = "";
+    for (let k = 0; k < 42; k++) {
+      const d = C.addDays(startDay, k);
+      const cls = ["rtp-cal-d"];
+      if (d.slice(0, 7) !== calMonth) cls.push("rtp-cal-out");
+      if (d === sel) cls.push("rtp-cal-sel");
+      if (d === today) cls.push("rtp-cal-today");
+      days += `<button type="button" class="${cls.join(" ")}" data-d="${d}" title="${esc(C.fmtDateStr(d, true))}">${+d.slice(8)}</button>`;
+    }
+    cal.innerHTML = `
+      <div class="rtp-cal-head">
+        <button type="button" class="rtp-cal-nav" data-m="-1" title="Previous month" aria-label="Previous month">‹</button>
+        <span class="rtp-cal-title">${esc(title)}</span>
+        <button type="button" class="rtp-cal-nav" data-m="1" title="Next month" aria-label="Next month">›</button>
+      </div>
+      <div class="rtp-cal-grid">${C.DOW.map((d) => `<span>${d[0]}</span>`).join("")}${days}</div>
+      <div class="rtp-cal-foot"><button type="button" class="rtp-cal-today-btn" data-d="${today}">Today</button></div>`;
+  }
+  function openCalendar() {
+    const inp = $(".rtp-start");
+    if (!trip || inp.disabled) return;
+    ensureCalendar();
+    calMonth = (C.validDate(trip.start) ? trip.start : todayStr()).slice(0, 7);
+    renderCalendar();
+    cal.hidden = false;
+    const r = inp.getBoundingClientRect();
+    const h = cal.offsetHeight, w = cal.offsetWidth;
+    const below = r.bottom + 4 + h <= window.innerHeight;
+    cal.style.left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4)) + "px";
+    cal.style.top = (below ? r.bottom + 4 : Math.max(4, r.top - h - 4)) + "px";
+    const focus = cal.querySelector(".rtp-cal-sel") || cal.querySelector(".rtp-cal-today") || cal.querySelector(".rtp-cal-nav");
+    if (focus) focus.focus({ preventScroll: true });
+  }
+  function closeCalendar() { if (cal) cal.hidden = true; }
 
   function defaultName() {
     if (!trip) return "My trip";
@@ -876,6 +982,77 @@
     panel.style.right = "auto";
   }
 
+  // The panel's size: yours once you've dragged an edge (ui.size), else 330 px
+  // wide and as tall as its content. Width alone keeps the natural height.
+  // Double-click an edge to go back to the normal size.
+  const PANEL_MIN_W = 280, PANEL_MAX_W = 720, PANEL_MIN_H = 150;
+  function applySize() {
+    if (!panel) return;
+    const s = ui.size || {};
+    panel.style.width = s.w ? Math.max(PANEL_MIN_W, Math.min(s.w, window.innerWidth - 8)) + "px" : "";
+    if (s.h && !ui.collapsed) {
+      const top = panel.getBoundingClientRect().top || 0;
+      panel.style.height = Math.max(PANEL_MIN_H, Math.min(s.h, window.innerHeight - Math.max(0, top) - 4)) + "px";
+      panel.style.maxHeight = "none";
+    } else {
+      panel.style.height = "";
+      panel.style.maxHeight = "";
+    }
+  }
+  window.addEventListener("resize", () => { if (panel && ui.size) applySize(); });
+  function makeResizable(el) {
+    let rz = null;
+    const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    el.addEventListener("pointerdown", (e) => {
+      const h = e.target.closest(".rtp-rz");
+      if (!h || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      rz = { d: h.dataset.e, sx: e.clientX, sy: e.clientY, r: el.getBoundingClientRect(), vert: false };
+      h.setPointerCapture(e.pointerId);
+      el.classList.add("rtp-resizing");
+    });
+    el.addEventListener("pointermove", (e) => {
+      if (!rz) return;
+      const { d, r } = rz, dx = e.clientX - rz.sx, dy = e.clientY - rz.sy;
+      const maxW = Math.min(PANEL_MAX_W, window.innerWidth - 8);
+      let left = r.left, top = r.top, w = r.width, h = r.height;
+      if (d.includes("e")) w = clamp(r.width + dx, PANEL_MIN_W, Math.min(maxW, window.innerWidth - r.left));
+      if (d.includes("w")) { w = clamp(r.width - dx, PANEL_MIN_W, Math.min(maxW, r.right)); left = r.right - w; }
+      if (!ui.collapsed && d.includes("s")) h = clamp(r.height + dy, PANEL_MIN_H, window.innerHeight - r.top - 4);
+      if (!ui.collapsed && d.includes("n")) { h = clamp(r.height - dy, PANEL_MIN_H, r.bottom - 4); top = r.bottom - h; }
+      el.style.left = left + "px";
+      el.style.top = top + "px";
+      el.style.right = "auto";
+      el.style.width = w + "px";
+      if (!ui.collapsed && (d.includes("n") || d.includes("s"))) {
+        el.style.height = h + "px";
+        el.style.maxHeight = "none";
+        rz.vert = true;
+      }
+    });
+    const end = () => {
+      if (!rz) return;
+      const r = el.getBoundingClientRect();
+      const keepH = ui.size && ui.size.h;
+      ui.size = { w: Math.round(r.width), h: rz.vert ? Math.round(r.height) : keepH || null };
+      ui.pos = { left: Math.round(r.left), top: Math.round(r.top) };
+      rz = null;
+      el.classList.remove("rtp-resizing");
+      store.set({ [UI]: ui });
+      layoutGen++; placeBubbles(); // bubbles keep out from under the panel
+    };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("dblclick", (e) => {
+      if (!e.target.closest(".rtp-rz")) return;
+      ui.size = null;
+      applySize();
+      store.set({ [UI]: ui });
+      layoutGen++; placeBubbles();
+    });
+  }
+
   function makeDraggable(el, handle) {
     let sx, sy, ox, oy, dragging = false;
     handle.addEventListener("pointerdown", (e) => {
@@ -893,6 +1070,7 @@
       dragging = false;
       ui.pos = { left: parseFloat(el.style.left), top: parseFloat(el.style.top) };
       store.set({ [UI]: ui });
+      layoutGen++; placeBubbles(); // bubbles keep out from under the panel
     };
     handle.addEventListener("pointerup", end);
     handle.addEventListener("pointercancel", end);
@@ -937,7 +1115,6 @@
     const set = (el, v) => { if (el && document.activeElement !== el && el.value !== v) el.value = v; };
     set($(".rtp-start"), trip.start || "");
     set($(".rtp-leave"), trip.leave || "07:00");
-    set($(".rtp-max"), String(trip.maxHours || 0));
     trip.order.forEach((id, i) => {
       set(panel.querySelector(`.rtp-nights[data-i="${i}"]`), String(trip.stops[id].nights || 0));
       set(panel.querySelector(`.rtp-stopleave[data-i="${i}"]`), trip.stops[id].leave || trip.leave || "07:00");
@@ -986,6 +1163,8 @@
     }
     const startIn = $(".rtp-start");
     startIn.disabled = following;
+    $(".rtp-calbtn").disabled = following;
+    if (following) closeCalendar();
     if (following && document.activeElement !== startIn) startIn.value = sch.startDate || "";
 
     panel.querySelectorAll(".rtp-leg").forEach((el) => {
@@ -1070,34 +1249,65 @@
   }
 
   // ---- Map bubbles ------------------------------------------------------------------
-  let bubbleWorld = []; // world coordinates per bubble element
+  // One entry per bubble element, in the same order:
+  //   bubbleWorld: where it points (world coordinates)
+  //   bubbleMeta:  { kind: "stop" | "drive", key, dir, base, leg }
+  let bubbleWorld = [], bubbleMeta = [];
 
   // A week chart: 7 bars (S M T W T F S), midnight at the bottom; blue = the time
-  // spent there. A stay that touches more than one calendar week shows one week at
-  // a time, fading to the next every 2 seconds (all charts take turns together).
+  // spent there, a gold line = a moment (the trip's start or end). A stay that
+  // touches more than one calendar week draws all of it: one week at a time is
+  // bright and the rest faded, taking turns every 2 seconds (all charts
+  // together). Days with nothing in the bright week are faded.
+  //   items: [{ a, b }] spans and [{ at }] moments (ms)
   const WEEK_FADE_MS = 2000;
-  function weekChart(spells, tz) {
-    const weeks = C.weekBars(spells, tz);
-    if (!weeks.length) return "";
-    const rows = weeks.map((w, n) => {
-      const bars = w.days.map((d, k) =>
-        `<div class="rtp-wk-day"><div class="rtp-wk-bar">${d.fills.map(([a, b]) =>
-          `<i style="bottom:${(a * 100).toFixed(1)}%;height:${((b - a) * 100).toFixed(1)}%"></i>`).join("")}</div>` +
-        `<span>${C.DOW[k][0]}</span></div>`).join("");
-      return `<div class="rtp-wk${n === 0 ? " rtp-on" : ""}" title="Week of ${esc(C.fmtDateStr(w.week))}">${bars}</div>`;
+  function weekChart(items, tz) {
+    const weeks = new Map(); // week start date -> per weekday [{ a, b, mark }]
+    for (const it of items) {
+      const mark = it.at != null;
+      for (const w of C.weekBars([mark ? [it.at, it.at + 60e3] : [it.a, it.b]], tz)) {
+        if (!weeks.has(w.week)) weeks.set(w.week, C.DOW.map(() => []));
+        w.days.forEach((d, k) => { for (const [x, y] of d.fills) weeks.get(w.week)[k].push({ a: x, b: y, mark }); });
+      }
+    }
+    if (!weeks.size) return "";
+    const order = [...weeks.keys()].sort();
+    const days = C.DOW.map((name, k) => {
+      let bars = "";
+      const has = [];
+      order.forEach((wk, n) => {
+        const f = weeks.get(wk)[k];
+        if (f.length) has.push(n);
+        for (const x of f) {
+          bars += x.mark
+            ? `<i class="rtp-wk-mark" data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:0"></i>`
+            : `<i data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
+        }
+      });
+      return `<div class="rtp-wk-day" data-has="${has.join(" ")}"><div class="rtp-wk-bar">${bars}</div><span>${name[0]}</span></div>`;
     }).join("");
-    return `<div class="rtp-wk-wrap${weeks.length > 1 ? " rtp-wk-multi" : ""}">${rows}</div>`;
+    const titles = order.map((w) => "Week of " + C.fmtDateStr(w)).join("|");
+    const html = `<div class="rtp-wk-wrap" data-weeks="${order.length}" data-titles="${esc(titles)}">${days}</div>`;
+    // Show the first week bright.
+    const tmp = document.createElement("div");
+    tmp.innerHTML = html;
+    showWeek(tmp.firstChild, 0);
+    return tmp.innerHTML;
+  }
+  function showWeek(wrap, n) {
+    for (const day of wrap.children) {
+      day.classList.toggle("rtp-wk-off", !day.dataset.has.split(" ").includes(String(n)));
+      for (const i of day.querySelectorAll("i")) i.classList.toggle("rtp-wk-dim", i.dataset.w !== String(n));
+    }
+    wrap.title = (wrap.dataset.titles || "").split("|")[n] || "";
   }
   let weekTick = 0;
   setInterval(() => {
     if (!layer || layer.classList.contains("rtp-off")) return;
-    const multi = layer.querySelectorAll(".rtp-wk-multi");
+    const multi = [...layer.querySelectorAll(".rtp-wk-wrap")].filter((w) => +w.dataset.weeks > 1);
     if (!multi.length) return;
     weekTick++;
-    for (const w of multi) {
-      const n = w.children.length;
-      [...w.children].forEach((c, k) => c.classList.toggle("rtp-on", k === weekTick % n));
-    }
+    for (const w of multi) showWeek(w, weekTick % +w.dataset.weeks);
   }, WEEK_FADE_MS);
 
   // "Arrive / Tue / Jun 1 / 9:46 AM PDT": one row, each part in its own column.
@@ -1112,22 +1322,59 @@
     return m ? `${esc(m[1])}<small class="rtp-b-tz">${esc(m[2])}</small>` : esc(s);
   }
 
-  // Stop bubbles (on each pin): letter, name and a week chart of the time spent
-  // there, then the Arrive and Leave rows. The trip's very first and very last
-  // stops get no chart. Drive bubbles (halfway between two stops): the drive time
-  // (and any nights on the road). Bubbles that would overlap are lifted on a
-  // longer pointer line (see placeBubbles).
+  // Notes you write on a bubble, kept in the route's record (so they're saved
+  // with the trip, copied with it, exported and imported with it).
+  //   stop:  "s:<stop id>"           -> trip.stops[id].note
+  //   drive: "d:<from id>><to id>"   -> trip.driveNotes["<from id>><to id>"]
+  function noteOf(key) {
+    if (!trip) return "";
+    if (key.startsWith("s:")) { const r = trip.stops[key.slice(2)]; return (r && r.note) || ""; }
+    return (trip.driveNotes && trip.driveNotes[key.slice(2)]) || "";
+  }
+  function setNote(key, text) {
+    if (!trip) return;
+    const v = String(text || "").slice(0, 5000);
+    if (key.startsWith("s:")) {
+      const r = trip.stops[key.slice(2)];
+      if (!r) return;
+      if (v.trim()) r.note = v; else delete r.note;
+    } else {
+      trip.driveNotes = trip.driveNotes || {};
+      if (v.trim()) trip.driveNotes[key.slice(2)] = v; else delete trip.driveNotes[key.slice(2)];
+    }
+    persist();
+  }
+  const noteIcon = (key) => {
+    const n = noteOf(key);
+    return n ? `<span class="rtp-b-noteic" title="${esc(n.length > 300 ? n.slice(0, 300) + "…" : n)}">✎</span>` : "";
+  };
+
+  // Where the drive bubbles point: halfway along the road, found by following
+  // Google's route line on the map (see traceDrives). Until then, halfway along
+  // the straight line between the two stops.
+  //   routeSig + "|" + leg key -> { w: world point, q: 2 traced end to end / 1 nearest line, zoom }
+  let driveAnchors = {};
+  const anchorKey = (legKey) => routeSig + "|" + legKey;
+
+  // Stop bubbles (on each pin): letter and short name over the Arrive and Leave
+  // rows, a week chart on the right (gold line where the trip starts or ends).
+  // Drive bubbles (halfway along each drive, on the road): the drive time.
+  // placeBubbles decides where each card goes: no overlaps, no pointer line
+  // across another card, drive bubbles beside their road between their two
+  // stops' bubbles. Click one for notes.
   //   prevArrive: when you got to this leg's first stop at the end of the leg before
   function buildBubbles(sch, nextFollows, prevArrive) {
     if (!layer) return;
     const last = trip.order.length - 1;
     const have = sch.dated && sch.arrive[last] != null;
     let html = "";
-    bubbleWorld = [];
+    const world = [], meta = [];
     const pts = trip.order.map((id) => { const c = coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
+    const sides = C.bubbleSides(pts);
     trip.order.forEach((id, i) => {
       if (!pts[i]) return;
-      let rows = "", spell = null;
+      let rows = "";
+      const chartItems = [];
       const hasLeave = i < last || sch.nights[i] > 0 || nextFollows;
       const tripStart = i === 0 && prevArrive == null;
       const tripEnd = i === last && !nextFollows;
@@ -1135,69 +1382,309 @@
         const arr = i === 0 ? prevArrive : sch.arrive[i];
         if (arr != null) rows += whenRow("Arrive", arr, sch.tz[i], "rtp-b-arr");
         if (hasLeave) rows += whenRow("Leave", sch.depart[i], sch.tz[i], "rtp-b-lv");
-        // A stop you only pass through gets a short mark at its arrival time.
-        if (!tripStart && !tripEnd && arr != null) spell = [arr, Math.max(sch.depart[i], arr + 30 * 60e3)];
+        if (tripStart) chartItems.push({ at: sch.depart[i] });                     // gold: you set off
+        else if (tripEnd && !(sch.nights[i] > 0)) { if (arr != null) chartItems.push({ at: arr }); } // gold: you're there
+        // (a stop you only pass through gets a short mark at its arrival time)
+        else if (arr != null) chartItems.push({ a: arr, b: Math.max(hasLeave ? sch.depart[i] : arr, arr + 30 * 60e3) });
       }
-      const chart = spell ? weekChart([spell], sch.tz[i]) : "";
-      html += `<div class="rtp-bubble rtp-stop-b${i === last ? " rtp-last" : ""}"><div class="rtp-b-stem"></div><div class="rtp-b-box">
-          <div class="rtp-b-main"><span class="rtp-b-letter">${C.letter(i)}</span><span class="rtp-b-name">${esc((trip.stops[id].name || "").split(",")[0])}</span>${chart}</div>
-          ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}
+      const chart = chartItems.length ? weekChart(chartItems, sch.tz[i]) : "";
+      const short = C.shortPlaceName(trip.stops[id].name || "");
+      const key = "s:" + id;
+      html += `<div class="rtp-bubble rtp-stop-b${i === last ? " rtp-last" : ""}" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
+          <div class="rtp-b-card rtp-b-stopcard"><div class="rtp-b-left"><div class="rtp-b-main"><span class="rtp-b-letter">${C.letter(i)}</span><span class="rtp-b-name" title="${esc(trip.stops[id].name || "")}">${esc(short)}</span>${noteIcon(key)}</div>
+          ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}</div>${chart}</div>
         </div></div>`;
-      bubbleWorld.push(pts[i]);
+      world.push(pts[i]);
+      meta.push({ kind: "stop", key, side: sides.stop, base: 14, order: i, stop: i, pin: i === last ? "pin" : "dot", letter: C.letter(i), title: short });
     });
-    // Drive bubbles, at the halfway point of the straight line between two stops
-    // (Google doesn't share the road's shape, so it sits near the route, not on it).
     for (let i = 1; i <= last; i++) {
       const a = pts[i - 1], b = pts[i];
       if (!a || !b) continue;
-      let dx = b[0] - a[0];
-      if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
-      const mid = [((a[0] + dx / 2) % 1 + 1) % 1, (a[1] + b[1]) / 2];
+      const legKey = trip.order[i - 1] + ">" + trip.order[i];
+      const found = driveAnchors[anchorKey(legKey)];
+      let at = found && found.w;
+      if (!at) {
+        let dx = b[0] - a[0];
+        if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+        at = [((a[0] + dx / 2) % 1 + 1) % 1, (a[1] + b[1]) / 2];
+      }
       const leg = legs && legs[i - 1];
       const road = sch.roadNights[i - 1];
-      html += `<div class="rtp-bubble rtp-drive"><div class="rtp-b-stem"></div><div class="rtp-b-box">
-          <div class="rtp-b-main"><span class="rtp-b-letter rtp-b-route">${C.letter(i - 1)}→${C.letter(i)}</span><span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span></div>
-          ${road ? `<div class="rtp-b-road">${road} night${road > 1 ? "s" : ""} on the road</div>` : ""}
+      const key = "d:" + legKey;
+      html += `<div class="rtp-bubble rtp-drive" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
+          <div class="rtp-b-card"><div class="rtp-b-main"><span class="rtp-b-letter rtp-b-route">${C.letter(i - 1)}→${C.letter(i)}</span><span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span>${noteIcon(key)}</div>
+          ${road ? `<div class="rtp-b-road">${road} night${road > 1 ? "s" : ""} on the road</div>` : ""}</div>
         </div></div>`;
-      bubbleWorld.push(mid);
+      world.push(at);
+      meta.push({ kind: "drive", key, side: sides.drive, base: 12, order: i, leg: i - 1, legKey, letter: `${C.letter(i - 1)}→${C.letter(i)}`, title: "Drive" });
     }
+    // An open notepad survives the rebuild (you may be typing in it).
+    const open = openNote && layer.querySelector(".rtp-bubble.rtp-open");
     layer.innerHTML = html;
+    bubbleWorld = world;
+    bubbleMeta = meta;
+    if (open) {
+      const fresh = layer.querySelector(`.rtp-bubble[data-key="${CSS.escape(open.dataset.key)}"]`);
+      if (fresh) {
+        open.className = fresh.className + " rtp-open";
+        open._dir = open._at = null;
+        open.style.cssText = fresh.style.cssText;
+        open.querySelector(".rtp-b-card").replaceWith(fresh.querySelector(".rtp-b-card"));
+        fresh.replaceWith(open);
+      } else openNote = null; // that stop or drive is gone
+    }
     bubbleSizes = null;
+    layout = null;
+    layoutGen++;
     placeBubbles(true);
+    scheduleTrace();
   }
 
-  // Keep bubbles from overlapping: going from the lowest on screen upward, lift a
-  // bubble (lengthening its pointer line) until it clears every bubble placed so far.
-  let bubbleSizes = null; // [{ w, h, base }] per bubble, measured once after building
-  const GAP = 4;
+  // Bubble sizes, measured once after building (a notepad that's open counts
+  // with its closed size, so the others don't move away from it).
+  let bubbleSizes = null;
   function measureBubbles() {
     bubbleSizes = [...layer.children].map((el) => {
+      if (el._closed) return el._closed;
       const box = el.querySelector(".rtp-b-box");
-      return { w: box.offsetWidth, h: box.offsetHeight, base: parseFloat(getComputedStyle(el).getPropertyValue("--base")) || 16 };
+      return { w: box.offsetWidth, h: box.offsetHeight };
     });
     if (bubbleSizes.some((z) => !z.w)) bubbleSizes = null; // hidden: try again later
   }
-  function liftBubbles(points, visible) {
-    if (!bubbleSizes) measureBubbles();
-    const lifts = points.map(() => 0);
-    if (!bubbleSizes) return lifts;
-    const order = points.map((_, k) => k).filter((k) => visible[k]).sort((a, b) => points[b][1] - points[a][1]);
-    const placed = [];
-    for (const k of order) {
-      const { w, h, base } = bubbleSizes[k];
-      const [x, y] = points[k];
-      let lift = 0;
-      for (let guard = 0; guard < 50; guard++) {
-        const bottom = y - base - lift, top = bottom - h;
-        const hit = placed.find((r) => x - w / 2 < r.right + GAP && x + w / 2 > r.left - GAP && top < r.bottom + GAP && bottom > r.top - GAP);
-        if (!hit) break;
-        lift = y - base - (hit.top - GAP);
-      }
-      lifts[k] = lift;
-      const bottom = y - base - lift;
-      placed.push({ left: x - w / 2, right: x + w / 2, top: bottom - h, bottom });
+
+  // ---- Notepad: click a bubble to write notes about that stop or drive ------------
+  let openNote = null; // key of the open notepad
+  const PAD_W = 240, PAD_H = 168; // content size when open
+  function openNotepad(el) {
+    if (!trip) return;
+    if (openNote) closeNotepad(true);
+    const key = el.dataset.key;
+    const m = bubbleMeta[[...layer.children].indexOf(el)] || {};
+    const box = el.querySelector(".rtp-b-box");
+    const w0 = box.offsetWidth, h0 = box.offsetHeight;
+    el._closed = { w: w0, h: h0 };
+    const cs = getComputedStyle(box);
+    const padX = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), padY = parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    el._pad = [padX, padY];
+    const where = trip.saved && group ? `Saved with “${esc(group.name)}”` : "Kept with this route. Save the trip to keep it for good.";
+    const pad = document.createElement("div");
+    pad.className = "rtp-b-pad";
+    pad.innerHTML = `
+      <div class="rtp-pad-head"><span class="rtp-b-letter${m.kind === "drive" ? " rtp-b-route" : ""}">${esc(m.letter || "")}</span>
+        <span class="rtp-pad-title">${esc(m.kind === "drive" ? "Drive notes" : (m.title || "Stop") + " notes")}</span>
+        <button type="button" class="rtp-pad-x" title="Close" aria-label="Close">×</button></div>
+      <textarea class="rtp-pad-text" maxlength="5000" placeholder="${m.kind === "drive" ? "Stops along the way, who drives, things to see…" : "Where you're staying, plans, reservations, reminders…"}"></textarea>
+      <div class="rtp-pad-foot"><span class="rtp-pad-where">${where}</span><button type="button" class="rtp-pad-done">Done</button></div>`;
+    box.appendChild(pad);
+    const ta = pad.querySelector("textarea");
+    ta.value = noteOf(key);
+    box.title = "";
+    // Morph: fix the current size, then grow to the notepad's.
+    box.style.width = w0 - padX + "px";
+    box.style.height = h0 - padY + "px";
+    el.classList.add("rtp-open");
+    openNote = key;
+    void box.offsetWidth;
+    box.style.width = PAD_W + "px";
+    box.style.height = PAD_H + "px";
+    setTimeout(() => { if (ta.isConnected) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 230);
+    ta.addEventListener("input", () => {
+      setNote(key, ta.value);
+      const ic = el.querySelector(".rtp-b-card .rtp-b-noteic");
+      if (!!ta.value.trim() !== !!ic) refreshNoteIcon(el, key);
+    });
+  }
+  function refreshNoteIcon(el, key) {
+    const main = el.querySelector(".rtp-b-card .rtp-b-main");
+    if (!main) return;
+    const old = main.querySelector(".rtp-b-noteic");
+    if (old) old.remove();
+    const html = noteIcon(key);
+    if (!html) return;
+    main.insertAdjacentHTML("beforeend", html);
+  }
+  function closeNotepad(instant) {
+    const el = openNote && layer && layer.querySelector(".rtp-bubble.rtp-open");
+    openNote = null;
+    if (!el) return;
+    const box = el.querySelector(".rtp-b-box");
+    const ta = el.querySelector(".rtp-pad-text");
+    if (ta) { setNote(el.dataset.key, ta.value); persist(true); }
+    refreshNoteIcon(el, el.dataset.key);
+    const done = () => {
+      el.classList.remove("rtp-open", "rtp-closing");
+      const pad = el.querySelector(".rtp-b-pad");
+      if (pad) pad.remove();
+      box.style.width = box.style.height = "";
+      box.title = "Click for notes";
+      delete el._closed;
+      bubbleSizes = null;
+      placeBubbles();
+    };
+    if (instant || !el._closed) { done(); return; }
+    el.classList.add("rtp-closing");
+    const [padX, padY] = el._pad || [14, 8];
+    box.style.width = el._closed.w - padX + "px";
+    box.style.height = el._closed.h - padY + "px";
+    setTimeout(done, 240);
+  }
+  function setupBubbleEvents() {
+    // Keep Google's keyboard shortcuts away from the notepad.
+    for (const t of ["keydown", "keyup", "keypress"]) layer.addEventListener(t, (e) => {
+      e.stopPropagation();
+      if (t === "keydown" && e.key === "Escape" && openNote) closeNotepad();
+    });
+    // Clicks on a bubble are ours, not the map's.
+    for (const t of ["pointerdown", "mousedown", "mouseup", "dblclick", "contextmenu"]) {
+      layer.addEventListener(t, (e) => { if (e.target.closest(".rtp-b-box")) e.stopPropagation(); });
     }
-    return lifts;
+    layer.addEventListener("click", (e) => {
+      const box = e.target.closest(".rtp-b-box");
+      if (!box) return;
+      e.stopPropagation();
+      const el = box.closest(".rtp-bubble");
+      if (e.target.closest(".rtp-pad-x, .rtp-pad-done")) { closeNotepad(); return; }
+      if (!el.classList.contains("rtp-open")) openNotepad(el);
+    });
+    // Scrolling over a bubble still zooms the map (except inside the notepad).
+    layer.addEventListener("wheel", (e) => {
+      if (!e.target.closest(".rtp-b-box") || e.target.closest(".rtp-open")) return;
+      const canvas = mapCanvasAt(e.clientX, e.clientY);
+      if (!canvas) return;
+      e.preventDefault();
+      canvas.dispatchEvent(new WheelEvent("wheel", {
+        bubbles: true, cancelable: true, composed: true, view: window,
+        clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY,
+        deltaX: e.deltaX, deltaY: e.deltaY, deltaZ: e.deltaZ, deltaMode: e.deltaMode,
+        ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, metaKey: e.metaKey
+      }));
+    }, { passive: false });
+    // A click anywhere else closes the notepad.
+    document.addEventListener("pointerdown", (e) => {
+      if (!openNote) return;
+      const el = layer.querySelector(".rtp-bubble.rtp-open");
+      if (el && el.contains(e.target)) return;
+      closeNotepad();
+    }, true);
+  }
+  // The map canvas under a screen point (our bubbles let pointer events through
+  // everywhere but their cards).
+  function mapCanvasAt(x, y) {
+    const g = geom(false);
+    for (const c of document.querySelectorAll("canvas")) {
+      const r = c.getBoundingClientRect();
+      if (g && r.width >= g.r.width - 1 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return c;
+    }
+    return null;
+  }
+
+  // ---- Finding the road for the drive bubbles ---------------------------------------
+  // Google draws the chosen route on its map canvas but doesn't tell the page
+  // where the road goes. Once the map is still, read that picture (in this
+  // page; nothing is sent anywhere), follow the route line from each stop to
+  // the next (core.traceLegMidpoints) and pin the drive bubble halfway along.
+  let traceTimer = null, traceTries = 0, traceCanvas = null;
+  function scheduleTrace(ms) {
+    clearTimeout(traceTimer);
+    traceTimer = setTimeout(traceDrives, ms == null ? 700 : ms);
+  }
+  const sameCam = (a, b) => a && b && Math.abs(a.zoom - b.zoom) < 1e-6 && Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9;
+  function readRouteMask(g) {
+    const W = Math.round(g.r.width), H = Math.round(g.r.height);
+    if (W < 50 || H < 50) return null;
+    const cands = [...document.querySelectorAll("canvas")].filter((c) => {
+      const r = c.getBoundingClientRect();
+      return Math.abs(r.width - g.r.width) < 2 && Math.abs(r.height - g.r.height) < 2;
+    });
+    if (traceCanvas && cands.includes(traceCanvas)) cands.unshift(cands.splice(cands.indexOf(traceCanvas), 1)[0]);
+    const off = document.createElement("canvas");
+    off.width = W; off.height = H;
+    const ctx = off.getContext("2d", { willReadFrequently: true });
+    ctx.imageSmoothingEnabled = false;
+    let best = null;
+    for (const c of cands) {
+      try {
+        ctx.clearRect(0, 0, W, H);
+        ctx.drawImage(c, 0, 0, W, H);
+        const mask = C.routeMask(ctx.getImageData(0, 0, W, H).data, W, H);
+        let n = 0;
+        for (let i = 0; i < mask.length; i += 3) n += mask[i];
+        if (!best || n > best.n) best = { n, mask, canvas: c };
+        if (n > 200) break;
+      } catch { /* a canvas we can't read */ }
+    }
+    if (!best || !best.n) return null;
+    traceCanvas = best.canvas;
+    return { mask: best.mask, w: W, h: H, left: g.r.left, top: g.r.top };
+  }
+  let tracedView = ""; // route + view last traced completely: nothing new to find there
+  function traceDrives() {
+    if (!trip || !layer || !route || layer.classList.contains("rtp-off") || !bubbleMeta.some((m) => m.kind === "drive")) return;
+    if (drag || coast || zoomTo || snapAnim || unknownMotion || !sameCam(cam, urlCam)) { scheduleTrace(600); return; }
+    const g = geom(true);
+    if (!g) return;
+    const camAt = Object.assign({}, cam);
+    const viewKey = `${routeSig}@${camAt.x},${camAt.y},${camAt.zoom}|${g.r.width}x${g.r.height}|${Math.round(g.side)}|${trip.order.join(",")}`;
+    if (viewKey === tracedView) return;
+    let pic;
+    try { pic = readRouteMask(g); } catch { pic = null; }
+    const stopsW = trip.order.map((id) => { const c = coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
+    const toPic = (w) => { const p = C.worldToScreen(camAt, w, g.cx, g.cy); return [p[0] - g.r.left, p[1] - g.r.top]; };
+    const drives = bubbleMeta.map((m, k) => ({ m, k })).filter((x) => x.m.kind === "drive");
+    let changed = false, missing = 0;
+    if (pic) {
+      const jobs = drives.filter(({ m }) => stopsW[m.leg] && stopsW[m.leg + 1]);
+      const legsPx = jobs.map(({ m }) => toPic(stopsW[m.leg]).concat(toPic(stopsW[m.leg + 1])));
+      const found = C.traceLegs(pic.mask, pic.w, pic.h, legsPx);
+      const toW = (p) => C.screenToWorld(camAt, p[0] + pic.left, p[1] + pic.top, g.cx, g.cy);
+      jobs.forEach(({ m }, j) => {
+        const f = found[j];
+        let p = f && f.mid, q = 2;
+        if (!p) { p = nearestOnBisector(pic, legsPx[j]); q = 1; }
+        if (!p) { missing++; return; }
+        const key = anchorKey(m.legKey), old = driveAnchors[key];
+        if (old && (old.q > q || (old.q === q && old.zoom > camAt.zoom + 0.25))) return;
+        const rec = { w: toW(p), q, zoom: camAt.zoom };
+        if (f) {
+          // The road itself (so bubbles keep off it) and its direction at the dot.
+          rec.path = f.path.map(toW);
+          const a = f.path[Math.max(0, f.at - 4)], b = f.path[Math.min(f.path.length - 1, f.at + 4)];
+          if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 3) rec.road = [b[0] - a[0], b[1] - a[1]];
+        } else if (old && old.path) { rec.path = old.path; rec.road = old.road; }
+        driveAnchors[key] = rec;
+        changed = true;
+      });
+    } else missing = drives.length;
+    // Keep this cache small: only the route on screen matters.
+    for (const k of Object.keys(driveAnchors)) if (!k.startsWith(routeSig + "|")) delete driveAnchors[k];
+    if (changed) {
+      bubbleMeta.forEach((m, k) => {
+        if (m.kind !== "drive") return;
+        const a = driveAnchors[anchorKey(m.legKey)];
+        if (a) bubbleWorld[k] = a.w;
+      });
+      layoutGen++;
+      placeBubbles();
+    }
+    // Google may still be drawing the route (it can take a while on a long
+    // trip): look again a little later.
+    if (missing && traceTries++ < 8) scheduleTrace(2000);
+    else if (!missing) { traceTries = 0; tracedView = viewKey; }
+  }
+  // When a leg runs off the screen: the route line nearest the middle of the
+  // straight line between its stops, looking across that line.
+  function nearestOnBisector(pic, [ax, ay, bx, by]) {
+    const mx = (ax + bx) / 2, my = (ay + by) / 2, len = Math.hypot(bx - ax, by - ay);
+    if (len < 1 || mx < 0 || my < 0 || mx >= pic.w || my >= pic.h) return null;
+    const nx = -(by - ay) / len, ny = (bx - ax) / len;
+    for (let t = 0; t < len * 0.5; t++) {
+      for (const s of t ? [t, -t] : [0]) {
+        const x = Math.round(mx + nx * s), y = Math.round(my + ny * s);
+        if (x < 0 || y < 0 || x >= pic.w || y >= pic.h) continue;
+        if (pic.mask[y * pic.w + x]) return [x, y];
+      }
+    }
+    return null;
   }
 
   // ---- Keeping bubbles on their pins while the map moves ----------------------------
@@ -1252,6 +1739,10 @@
     return bubbleWorld.map((w) => C.worldToScreen(cam, w, g.cx, g.cy));
   }
 
+  // Where each bubble's card goes (core.layoutBubbles): worked out again
+  // whenever the map is still; while it moves the cards keep their places.
+  let layout = null, lastPlace = {}; // lastPlace: bubble key -> its last spot
+  let layoutSig = "", layoutGen = 0;  // layoutGen: bumped when the road or panel changes
   function placeBubbles(freshGeom) {
     if (!layer) return;
     const g = geom(!!freshGeom);
@@ -1268,14 +1759,83 @@
       pts.push(p);
       inside.push(p[0] > g.r.left && p[0] < g.r.right && p[1] > g.r.top && p[1] < g.r.bottom && p[0] > g.side + 4);
     }
-    const lifts = liftBubbles(pts, inside);
-    for (let k = 0; k < els.length; k++) {
-      const el = els[k], p = pts[k];
-      el.style.display = inside[k] ? "" : "none";
-      if (!inside[k]) continue;
-      el.style.transform = `translate3d(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px, 0)`;
-      el.style.setProperty("--lift", lifts[k].toFixed(1) + "px");
+    if (!bubbleSizes) measureBubbles();
+    if (!bubbleSizes) return;
+    const moving = drag || coast || zoomTo || snapAnim;
+    if (!layout || layout.length !== els.length || !moving || inside.some((v, k) => v && !layout[k])) {
+      // Same points, sizes and road as last time: same answer.
+      const sig = pts.map((p, k) => inside[k] ? `${Math.round(p[0])},${Math.round(p[1])}` : "-").join(" ") +
+        "|" + bubbleSizes.map((z) => z.w + "x" + z.h).join(" ") + "|" + Object.keys(driveAnchors).length + "|" + layoutGen +
+        `|${Math.round(g.side)},${Math.round(g.r.left)},${Math.round(g.r.top)},${Math.round(g.r.width)},${Math.round(g.r.height)}`;
+      if (!layout || sig !== layoutSig) { layout = layoutNow(pts, inside, g); layoutSig = sig; }
     }
+    for (let k = 0; k < els.length; k++) {
+      const el = els[k], p = pts[k], L = layout[k];
+      el.style.display = inside[k] && L ? "" : "none";
+      if (!inside[k] || !L) continue;
+      el.style.transform = `translate3d(${p[0].toFixed(1)}px, ${p[1].toFixed(1)}px, 0)`;
+      if (el._dir !== L.dir) {
+        if (el._dir) el.classList.remove("rtp-d-" + el._dir);
+        el.classList.add("rtp-d-" + L.dir);
+        el._dir = L.dir;
+      }
+      const key = `${L.ax.toFixed(1)},${L.ay.toFixed(1)},${L.fx},${L.fy}`;
+      if (el._at === key) continue;
+      el._at = key;
+      el.querySelector(".rtp-b-box").style.transform =
+        `translate(${L.ax.toFixed(1)}px, ${L.ay.toFixed(1)}px) translate(${-L.fx * 100}%, ${-L.fy * 100}%)`;
+      // The pointer line runs from the point under the card's edge.
+      const stem = el.querySelector(".rtp-b-stem");
+      stem.style.width = (Math.hypot(L.ax, L.ay) + 6).toFixed(1) + "px";
+      stem.style.transform = `rotate(${Math.atan2(L.ay, L.ax).toFixed(4)}rad)`;
+    }
+  }
+
+  // Lays the bubbles out for points pts (screen px). Keeps them off Google's
+  // pins, our drive dots, the route line, the panel and the side panel.
+  function layoutNow(pts, inside, g) {
+    const route = [];
+    const add = (p) => {
+      const last = route[route.length - 1];
+      if (p[0] < g.r.left || p[0] > g.r.right || p[1] < g.r.top || p[1] > g.r.bottom) return;
+      if (!last || Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) >= 5) route.push(p);
+    };
+    const stopK = {};
+    bubbleMeta.forEach((m, k) => { if (m.kind === "stop") stopK[m.stop] = k; });
+    const obstacles = [];
+    const items = pts.map((p, k) => {
+      const m = bubbleMeta[k] || {}, z = bubbleSizes[k] || { w: 0, h: 0 };
+      const it = { x: p[0], y: p[1], w: z.w, h: z.h, base: m.base || 14, kind: m.kind, order: m.order || 0, visible: !!inside[k] };
+      if (lastPlace[m.key]) it.prev = lastPlace[m.key];
+      if (m.kind === "stop") {
+        it.dirs = C.stopDirCosts(m.side);
+        // Google's red destination pin stands ~40 px tall; the other stops are dots.
+        obstacles.push(m.pin === "pin"
+          ? { left: p[0] - 13, right: p[0] + 13, top: p[1] - 42, bottom: p[1] + 3 }
+          : { left: p[0] - 9, right: p[0] + 9, top: p[1] - 9, bottom: p[1] + 9 });
+      } else {
+        const a = driveAnchors[anchorKey(m.legKey)];
+        const A = pts[stopK[m.leg]], B = pts[stopK[m.leg + 1]];
+        const road = (a && a.road) || (A && B ? [B[0] - A[0], B[1] - A[1]] : [1, 0]);
+        it.dirs = C.driveDirCosts(road, m.side);
+        if (stopK[m.leg] != null && stopK[m.leg + 1] != null) it.between = [stopK[m.leg], stopK[m.leg + 1]];
+        obstacles.push({ left: p[0] - 6, right: p[0] + 6, top: p[1] - 6, bottom: p[1] + 6 });
+        if (a && a.path) for (const w of a.path) add(C.worldToScreen(cam, w, g.cx, g.cy));
+        else if (A && B) for (let t = 0; t <= 1; t += 0.02) add([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
+      }
+      return it;
+    });
+    const avoid = [];
+    if (panel && panel.style.display !== "none") {
+      const r = panel.getBoundingClientRect();
+      if (r.width) avoid.push({ left: r.left, right: r.right, top: r.top, bottom: r.bottom });
+    }
+    const out = C.layoutBubbles(items, {
+      obstacles, route, avoid,
+      bounds: { left: Math.max(g.r.left, g.side) + 4, right: g.r.right - 4, top: g.r.top + 4, bottom: g.r.bottom - 4 }
+    });
+    out.forEach((L, k) => { if (L && bubbleMeta[k]) lastPlace[bubbleMeta[k].key] = L; });
+    return out;
   }
 
   function kick() { if (!rafId) { lastFrame = performance.now(); rafId = requestAnimationFrame(frame); } }
@@ -1323,6 +1883,8 @@
   function onUrlView(v) {
     const target = C.cameraFromView(v);
     urlCam = target;
+    traceTries = 0;
+    scheduleTrace(); // the map has settled: find the road for the drive bubbles
     if (!cam) { cam = Object.assign({}, target); unknownMotion = false; placeBubbles(true); return; }
     if (drag && drag.panning) return; // stale; another update follows the drag
     coast = null;
@@ -1467,13 +2029,27 @@
     loadToken++;
     clearTimeout(legsTimer);
     if (panel) panel.style.display = "none";
-    if (layer) layer.innerHTML = "";
-    bubbleWorld = [];
+    if (layer) { closeNotepad(true); layer.innerHTML = ""; }
+    closeCalendar();
+    bubbleWorld = []; bubbleMeta = [];
   }
+
+  // The on/off switch (settings page or toolbar popup). Off hides the panel and
+  // bubbles at once and stops reading the page; nothing stored is touched, and
+  // switching back on shows the same trip again.
+  function setOff(v) {
+    if (v === off) return;
+    off = v;
+    if (off) { if (trip) persist(true); hideAll(); }
+    lastHref = ""; // look at the page afresh
+    if (!off) check();
+  }
+  store.get(OFF).then((o) => setOff(!!o[OFF])).catch(() => setOff(false));
 
   let tick = 0;
   function check() {
     if (!alive()) { clearInterval(timer); return; }
+    if (off !== false) return; // switched off, or not known yet
     if (++tick % 6 === 0) passiveRead();
     // Nothing came of it (e.g. a click on the route that didn't move anything).
     if (unknownMotion && !drag && Date.now() - unknownSince > 4000) { unknownMotion = false; placeBubbles(true); }
@@ -1482,7 +2058,7 @@
     if (layer && layer.children.length && !drag && !coast && !zoomTo && !snapAnim) {
       const old = geomCache, g = geom(true);
       if (!old || !g || old.side !== g.side || old.r.left !== g.r.left || old.r.top !== g.r.top ||
-          old.r.width !== g.r.width || old.r.height !== g.r.height) placeBubbles();
+          old.r.width !== g.r.width || old.r.height !== g.r.height) { placeBubbles(); traceTries = 0; scheduleTrace(); }
     }
     const href = location.href;
     if (href === lastHref) return;
@@ -1515,5 +2091,4 @@
   }
 
   const timer = setInterval(check, 300);
-  check();
 })();

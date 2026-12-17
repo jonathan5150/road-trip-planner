@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Road Trip Planner settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header>
+    <img src="icons/icon48.png" alt="" width="32" height="32">
+    <div>
+      <h1>Road Trip Planner settings</h1>
+      <p>Back up your trips, move them to another computer, or share them.</p>
+    </div>
+  </header>
+
+  <main>
+    <p class="msg" id="msg" hidden></p>
+
+    <section class="power">
+      <label class="switch">
+        <input type="checkbox" id="power" role="switch"><i></i>
+        <span><b id="powertxt">The planner is on</b>
+          <span class="hint">Off hides the panel and bubbles on Google Maps right away. Your trips, dates and notes are kept; switch it back on and they're all there.</span></span>
+      </label>
+    </section>
+
+    <section>
+      <h2>Export trips</h2>
+      <p class="hint">Saves the trips you pick to a file, with their legs, dates, nights and notes.</p>
+      <div class="tools">
+        <label class="all"><input type="checkbox" id="all" checked> Select all</label>
+        <span id="count" class="muted"></span>
+      </div>
+      <ul id="list"></ul>
+      <p class="empty" id="empty" hidden>No saved trips yet. Click <b>Save trip</b> in the planner panel on Google Maps first.</p>
+      <button class="primary" id="export">Export selected trips</button>
+    </section>
+
+    <section>
+      <h2>Import trips</h2>
+      <p class="hint">Adds the trips from an exported file. A trip you already have is replaced only if the file's copy is newer. Nothing is deleted.</p>
+      <div class="drop" id="drop">
+        <p>Drop a <b>.json</b> file here, or</p>
+        <button id="pick">Choose file…</button>
+        <input type="file" id="file" accept=".json,application/json" hidden>
+      </div>
+    </section>
+
+    <section>
+      <h2>Map</h2>
+      <label class="row"><input type="checkbox" id="bubbles"> Show bubbles on the map</label>
+      <div class="row">
+        <button id="resetpos">Reset the panel's position and size</button>
+        <span class="muted">It goes back to its normal size, in the corner that covers the least of your route.</span>
+      </div>
+    </section>
+
+    <p class="foot">Your trips are stored only in this browser (chrome.storage.local). Exported files stay wherever you save them.</p>
+  </main>
+  <script src="core.js"></script>
+  <script src="options.js"></script>
+</body>
+</html>
