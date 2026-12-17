@@ -309,7 +309,15 @@
   //  - Otherwise the best stored trip is reused if it clearly is that route
   //    (2+ shared stops covering at least half of both).
   //  - Otherwise null: start a fresh trip.
+  //  But first: a saved leg of that trip that is exactly this route is that
+  //  leg (Back after switching legs, or a leg's own link).
   function pickTrip(trips, stops, current, linked) {
+    const home = current || linked;
+    const exact = (t) => t && t.order && t.order.length === stops.length && sharedCount(t, stops) === stops.length;
+    if (home && home.group && !exact(home)) {
+      const leg = trips.find((t) => t && t !== home && t.id !== home.id && t.group === home.group && exact(t));
+      if (leg) return leg;
+    }
     if (current && sharedCount(current, stops) >= 1) return current;
     if (linked && sharedCount(linked, stops) >= 1) return linked;
     let best = null, bestScore = 0;
@@ -531,7 +539,7 @@
   // What stop i's week chart shows (times in ms):
   //   { kind: "stay" }  blue: from arriving to leaving
   //   { kind: "drive" } driving in, on the arrival day, and driving on,
-  //                     on the leave day (cut at that day's midnight)
+  //                     until it ends (a late drive adds the next day)
   // o: { prevArrive (a following leg's first stop), hasLeave, tripStart, tripEnd }
   function stopChartItems(sch, i, o) {
     o = o || {};
@@ -549,10 +557,111 @@
       else if (!o.tripEnd && !out.length) out.push({ kind: "stay", a: arr, b: arr + 30 * 60e3 });
     }
     if (dep != null && i < last && sch.arrive[i + 1] != null) {
-      const b = Math.min(dayOf(dep)[1], sch.arrive[i + 1]);
+      const b = sch.arrive[i + 1]; // the whole drive on, past midnight too
       if (b > dep) out.push({ kind: "drive", a: dep, b });
     }
     return out;
+  }
+
+  // HTML pieces shared by the map bubbles (content.js) and the picture export
+  // (options.js), so both look the same.
+  const escHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  // A week chart: 7 bars (S M T W T F S), midnight at the bottom; blue = the
+  // time spent there, gray (or the style picked in settings) = driving in on
+  // the arrival day and driving on until that drive ends. A stay or drive that
+  // goes past Saturday midnight shows the full first week, a thin line, then
+  // just the days after it (Sunday on, at most a week of them). Days with
+  // nothing on them are faded.
+  //   items: stopChartItems ({ kind: "stay" | "drive", a, b })
+  function weekChartHtml(items, tz) {
+    const weeks = new Map(); // week start date -> per weekday [{ a, b, drive }]
+    for (const it of items) {
+      for (const w of weekBars([[it.a, it.b]], tz)) {
+        if (!weeks.has(w.week)) weeks.set(w.week, DOW.map(() => []));
+        w.days.forEach((d, k) => { for (const [x, y] of d.fills) weeks.get(w.week)[k].push({ a: x, b: y, drive: it.kind === "drive" }); });
+      }
+    }
+    if (!weeks.size) return "";
+    const order = [...weeks.keys()].sort();
+    // Every day from the first week's Sunday on, in order (missing weeks empty).
+    const slots = [];
+    for (let w = order[0]; w <= order[order.length - 1]; w = addDays(w, 7)) {
+      const wk = weeks.get(w) || DOW.map(() => []);
+      wk.forEach((f) => slots.push(f));
+    }
+    let lastUsed = 0;
+    slots.forEach((f, n) => { if (f.length) lastUsed = n; });
+    const end = Math.min(lastUsed, 13); // the first week, then at most 7 more days
+    const day = (f, n) => {
+      let bars = "";
+      for (const x of f) {
+        const cls = x.drive ? ` class="rtp-wk-drive"` : "";
+        bars += `<i${cls} style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
+      }
+      return `<div class="rtp-wk-day${bars ? "" : " rtp-wk-off"}"><div class="rtp-wk-bar">${bars}</div><span>${DOW[n % 7][0]}</span></div>`;
+    };
+    let days = "";
+    for (let n = 0; n <= Math.max(6, end); n++) {
+      if (n === 7) days += `<i class="rtp-wk-split" title="Next week"></i>`;
+      days += day(slots[n], n);
+    }
+    const title = order.slice(0, end >= 7 ? 2 : 1).map((w) => "Week of " + fmtDateStr(w)).join(", then ");
+    return `<div class="rtp-wk-wrap" title="${escHtml(title)}">${days}</div>`;
+  }
+
+  // "Arrive / Tue / Jun 1 / 9:46 AM PDT": one row, each part in its own column;
+  // the zone sits small on the time's baseline.
+  function whenRowHtml(label, t, tz, cls) {
+    const [day, date] = fmtDay(t, tz).split(", ");
+    const tm = fmtTime(t, tz), m = /^(.*\d\s*[AP]M)\s+(.+)$/i.exec(tm);
+    const time = m ? `${escHtml(m[1])}<small class="rtp-b-tz">${escHtml(m[2])}</small>` : escHtml(tm);
+    return `<span class="${cls}">${label}</span><span class="${cls}">${escHtml(day)}</span>` +
+      `<span class="${cls}">${escHtml(date || "")}</span><span class="${cls} rtp-b-t">${time}</span>`;
+  }
+
+  // A Google Maps directions link for these stops ({ name, placeId, lat, lng }),
+  // the way Google writes them: names in the path, place IDs and coordinates in
+  // data= so each stop is the exact place, and a view that fits them all.
+  const GOOGLE_MAX_PLACES = 10; // Google Maps takes a start and up to 9 more places
+  function dirUrlFor(stops) {
+    const names = stops.map((s) => encodeURIComponent(String(s.name || (hasLL(s) ? `${s.lat},${s.lng}` : ""))).replace(/%20/g, "+").replace(/%2C/g, ","));
+    const entries = stops.map((s) => {
+      if (!s.placeId && !hasLL(s)) return "!1m0";
+      let inner = "", count = 0;
+      if (s.placeId) { inner += "!1m1!1s" + s.placeId; count += 2; }
+      if (hasLL(s)) { inner += "!2m2!1d" + s.lng + "!2d" + s.lat; count += 3; }
+      return "!1m" + count + inner;
+    });
+    const body = entries.join("");
+    const nTok = body.split("!").filter(Boolean).length;
+    const ll = stops.filter(hasLL);
+    let view = "";
+    if (ll.length) {
+      const lats = ll.map((s) => s.lat), lngs = ll.map((s) => s.lng);
+      const span = Math.max(Math.max(...lats) - Math.min(...lats), (Math.max(...lngs) - Math.min(...lngs)) * 0.7, 0.01);
+      const zoom = Math.max(3, Math.min(12, Math.floor(Math.log2(300 / span))));
+      const c = [(Math.max(...lats) + Math.min(...lats)) / 2, (Math.max(...lngs) + Math.min(...lngs)) / 2];
+      view = `@${c[0].toFixed(6)},${c[1].toFixed(6)},${zoom}z/`;
+    }
+    return "https://www.google.com/maps/dir/" + names.join("/") + "/" + view + "data=!4m" + (nTok + 1) + "!4m" + nTok + body + "?entry=ttu";
+  }
+
+  // Links for a saved trip (its leg records, in order): one link for the whole
+  // trip when all its places fit in one Google route, else one per leg.
+  //   { whole: url | "", legs: [{ id, name, url, places }], places }
+  function tripLinks(recs) {
+    const all = [];
+    const legs = recs.map((r, k) => {
+      const stops = r.order.map((id) => r.stops[id]).filter(Boolean);
+      stops.forEach((s, i) => {
+        // A leg that carries on from the one before starts where it ended.
+        if (i === 0 && all.length && samePlace(all[all.length - 1], s)) return;
+        all.push(s);
+      });
+      return { id: r.id, name: legLabel(r, k), url: r.url || dirUrlFor(stops), places: stops.length };
+    });
+    return { whole: all.length <= GOOGLE_MAX_PLACES ? (recs.length === 1 && recs[0].url ? recs[0].url : dirUrlFor(all)) : "", legs, places: all.length };
   }
 
   // The same place (a round trip's start and end): same Google place, within
@@ -566,6 +675,84 @@
     const n = (x) => shortPlaceName(String(x.name || "")).trim().toLowerCase().replace(/\s+/g, " ");
     if (!n(a) || n(a) !== n(b)) return false;
     return !ll || (Math.abs(a.lat - b.lat) < 0.14 && Math.abs(a.lng - b.lng) < 0.18);
+  }
+
+  // Whole days (midnight to midnight) spent at a place between arriving and
+  // leaving, in its time zone; null when either is unknown (e.g. the trip's
+  // start or end). Arrive Fri 3 PM, leave Mon 9 AM -> 2 (Sat, Sun).
+  function fullDaysBetween(arrive, depart, tz) {
+    if (arrive == null || depart == null) return null;
+    return Math.max(0, daysBetween(dateIn(arrive, tz), dateIn(depart, tz)) - 1);
+  }
+
+  // A saved trip's legs drawn on one map: where two legs meet at the same
+  // place, draw that place once. The leg after shows the whole stay there
+  // (it knows when you leave), unless the leg before is the one on screen
+  // (its pins are Google's, so it keeps all of its stops).
+  //   legs: [{ stops: [{ name, placeId, lat, lng }], follow }], k: the leg on screen
+  //   -> Set of "leg:stop" to leave out
+  function sharedStopSkips(legs, k) {
+    const skip = new Set();
+    for (let j = 0; j + 1 < legs.length; j++) {
+      const a = legs[j].stops, b = legs[j + 1].stops;
+      if (!legs[j + 1].follow || !a.length || !b.length || !samePlace(a[a.length - 1], b[0])) continue;
+      if (j === k) skip.add(`${j + 1}:0`); else skip.add(`${j}:${a.length - 1}`);
+    }
+    return skip;
+  }
+
+  // Google/OSRM encoded polyline -> [[lat, lng], ...]
+  function decodePolyline(str, precision) {
+    const f = Math.pow(10, precision || 5), out = [];
+    let i = 0, lat = 0, lng = 0;
+    const next = () => {
+      let r = 0, s = 0, b;
+      do { b = str.charCodeAt(i++) - 63; r |= (b & 0x1f) << s; s += 5; } while (b >= 0x20 && i < str.length + 1);
+      return r & 1 ? ~(r >> 1) : r >> 1;
+    };
+    while (i < (str || "").length) {
+      lat += next();
+      lng += next();
+      out.push([lat / f, lng / f]);
+    }
+    return out;
+  }
+  function encodePolyline(pts, precision) {
+    const f = Math.pow(10, precision || 5);
+    let out = "", plat = 0, plng = 0;
+    const put = (v) => {
+      v = v < 0 ? ~(v << 1) : v << 1;
+      while (v >= 0x20) { out += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; }
+      out += String.fromCharCode(v + 63);
+    };
+    for (const [la, ln] of pts) {
+      const a = Math.round(la * f), b = Math.round(ln * f);
+      put(a - plat); put(b - plng);
+      plat = a; plng = b;
+    }
+    return out;
+  }
+  // Douglas-Peucker: drops points closer than tol (degrees) to the line kept.
+  function simplifyLine(pts, tol) {
+    if (pts.length < 3) return pts.slice();
+    const keep = new Uint8Array(pts.length);
+    keep[0] = keep[pts.length - 1] = 1;
+    const stack = [[0, pts.length - 1]];
+    while (stack.length) {
+      const [a, b] = stack.pop();
+      const [ay, ax] = pts[a], [by, bx] = pts[b];
+      const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+      let far = -1, worst = tol * tol;
+      for (let k = a + 1; k < b; k++) {
+        const [py, px] = pts[k];
+        let t = L ? ((px - ax) * dx + (py - ay) * dy) / L : 0;
+        t = Math.max(0, Math.min(1, t));
+        const ex = ax + t * dx - px, ey = ay + t * dy - py, d = ex * ex + ey * ey;
+        if (d > worst) { worst = d; far = k; }
+      }
+      if (far > 0) { keep[far] = 1; stack.push([a, far], [far, b]); }
+    }
+    return pts.filter((_, k) => keep[k]);
   }
 
   // Whole days spent at stop i: the days between arriving and leaving, not
@@ -1274,6 +1461,8 @@
     normName, identityKey, identityKeys, matchStops, newTrip, applyStops, sharedCount, pickTrip,
     tzOffset, zonedToUtc, dateIn, addDays, daysBetween, nextAt, computeSchedule, chainSchedules, fullDays,
     weekBars, DOW, stopChartItems, samePlace, stateOf, placeLabel,
+    escHtml, weekChartHtml, whenRowHtml, GOOGLE_MAX_PLACES, dirUrlFor, tripLinks,
+    fullDaysBetween, sharedStopSkips, decodePolyline, encodePolyline, simplifyLine,
     validDate, validTime,
     fmtDur, fmtMiles, fmtDay, fmtTime, fmtWhen, fmtDateStr, fmtClock, letter, shortPlaceName,
     DUR_RE, parseDurationText, collectDurationItems, pickLegTotals,

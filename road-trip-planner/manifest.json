@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Road Trip Planner for Google Maps",
-  "version": "2.9.4",
+  "version": "2.12.0",
   "description": "Plan multi-day road trips on Google Maps: drive time per leg, arrival dates and times at every stop, nights, and saved trips.",
   "permissions": ["storage"],
   "host_permissions": [

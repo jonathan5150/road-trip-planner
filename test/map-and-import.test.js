@@ -125,3 +125,74 @@ test("stops summary line", () => {
   assert.equal(core.stopsLine(["Seattle, Washington", "Denver, Colorado", "New York"]), "Seattle → Denver → New York");
   assert.equal(core.stopsLine(["A", "B", "C", "D", "E", "F", "G"]), "A → B → C → … → G");
 });
+
+// ---- Trip links (settings page "Link") ----
+const legRec = (id, keys, extra) => {
+  const r = core.newTrip(id);
+  core.applyStops(r, keys.map((k) => stop(k)));
+  return Object.assign(r, { saved: true, url: "" }, extra || {});
+};
+
+test("a link built for stops reads back as the same places", () => {
+  const stops = [stop("seattle"), stop("boise"), stop("denver")];
+  const url = core.dirUrlFor(stops);
+  const back = core.parseRouteUrl(url);
+  assert.deepEqual(back.stops.map((s) => s.placeId), stops.map((s) => s.placeId));
+  assert.deepEqual(back.stops.map((s) => s.name), stops.map((s) => s.name));
+  assert.ok(back.view && back.view.zoom >= 3 && back.view.zoom <= 12);
+});
+
+test("a trip's legs make one link when they fit Google's 10 places", () => {
+  const a = legRec("a", ["seattle", "boise", "denver"]);
+  const b = legRec("b", ["denver", "chicago", "newyork"], { follow: true });
+  const links = core.tripLinks([a, b]);
+  assert.equal(links.places, 5); // Denver once
+  const back = core.parseRouteUrl(links.whole);
+  assert.deepEqual(back.stops.map((s) => s.name.split(",")[0]), ["Seattle", "Boise", "Denver", "Chicago", "New York"]);
+  assert.equal(links.legs.length, 2);
+});
+
+test("too many places for one Google route: one link per leg instead", () => {
+  const a = legRec("a", ["seattle", "portland", "boise", "denver", "phoenix", "atlanta"]);
+  const b = legRec("b", ["atlanta", "miami", "chicago", "newyork", "boise", "portland"], { follow: true });
+  const links = core.tripLinks([a, b]);
+  assert.equal(links.places, 11);
+  assert.equal(links.whole, "");
+  assert.equal(links.legs.length, 2);
+  for (const l of links.legs) assert.ok(core.parseRouteUrl(l.url));
+});
+
+// ---- All legs on one map ----
+test("polylines decode (Google's example)", () => {
+  assert.deepEqual(core.decodePolyline("_p~iF~ps|U_ulLnnqC_mqNvxq`@"), [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]]);
+});
+
+test("whole days at a place: midnight to midnight only", () => {
+  const tz = "America/Denver";
+  const at = (d, t) => core.zonedToUtc(d, t, tz);
+  assert.equal(core.fullDaysBetween(at("2027-06-04", "15:00"), at("2027-06-07", "09:00"), tz), 2); // Fri 3 PM -> Mon 9 AM
+  assert.equal(core.fullDaysBetween(at("2027-06-04", "15:00"), at("2027-06-05", "09:00"), tz), 0); // one night
+  assert.equal(core.fullDaysBetween(null, at("2027-06-05", "09:00"), tz), null);
+});
+
+test("legs meeting at a place draw it once", () => {
+  const L = (keys, follow) => ({ stops: keys.map((k) => stop(k)), follow });
+  const legs = [L(["seattle", "boise", "denver"], false), L(["denver", "phoenix"], true), L(["phoenix", "seattle"], true)];
+  // Leg 2 on screen: leg 1's Denver is left out (leg 2's A shows the stay); leg 2 keeps Phoenix, leg 3's Phoenix goes.
+  assert.deepEqual([...core.sharedStopSkips(legs, 1)].sort(), ["0:2", "2:0"]);
+  // Leg 1 on screen: it keeps its Denver, so leg 2's goes; leg 2's Phoenix is left for leg 3's.
+  assert.deepEqual([...core.sharedStopSkips(legs, 0)].sort(), ["1:0", "1:1"]);
+  // A leg with its own start date doesn't join the one before.
+  legs[1].follow = false;
+  assert.deepEqual([...core.sharedStopSkips(legs, 0)].sort(), ["1:1"]);
+});
+
+test("polylines round-trip and thin out", () => {
+  const pts = [[38.5, -120.2], [40.7, -120.95], [43.252, -126.453]];
+  assert.equal(core.encodePolyline(pts), "_p~iF~ps|U_ulLnnqC_mqNvxq`@");
+  const line = [];
+  for (let k = 0; k <= 100; k++) line.push([40 + k * 0.01, -100 + (k % 2) * 0.00001]);
+  const thin = core.simplifyLine(line, 0.0002);
+  assert.equal(thin.length, 2);
+  assert.deepEqual(core.decodePolyline(core.encodePolyline(thin)), [[40, -100], [41, -100]]);
+});

@@ -30,7 +30,7 @@
   }
   const TRIP = "rtp.trip.";            // + id -> one route's record (see core.newTrip)
   const GROUP = "rtp.group.";          // + id -> saved trip: name and its legs (core.newGroup)
-  const UI = "rtp.ui";                 // { pos, size: { w, h }, collapsed, bubblesOff, autosaveOff, driveStyle, placed }
+  const UI = "rtp.ui";                 // { pos, size: { w, h }, collapsed, bubblesOff, autosaveOff, condensed, driveStyle, otherLegs, placed }
   const DEFAULTS = "rtp.defaults";     // last used { start, leave }
   const OFF = "rtp.off";               // true: switched off (settings page / popup); trips are kept
 
@@ -228,7 +228,10 @@
     }
     const current = trip;
     const linked = linkedId ? all.find((t) => t.id === linkedId) : null;
-    let chosen = newLegOf ? null : C.pickTrip(all, stops, current, linked);
+    // Switching legs in place (openLeg): that leg, unless the route on screen isn't it.
+    const want = switchTo ? all.find((t) => t.id === switchTo) : null;
+    switchTo = null;
+    let chosen = newLegOf ? null : C.pickTrip(all, stops, want || current, linked);
     let created = false;
     if (newLegOf) {
       const prev = all.find((t) => t.id === newLegOf.legs[newLegOf.legs.length - 1]);
@@ -446,6 +449,7 @@
       .finally(() => { geocoding = null; });
     return geocoding;
   }
+  const llOf = (r) => (r && typeof r.lat === "number" && typeof r.lng === "number" ? { lat: r.lat, lng: r.lng } : null);
   function coordOf(id) {
     const r = trip && trip.stops[id];
     if (r && typeof r.lat === "number" && typeof r.lng === "number") return { lat: r.lat, lng: r.lng };
@@ -486,7 +490,7 @@
 
   // ---- Panel -----------------------------------------------------------------------
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  let panel, layer, ui = {};
+  let panel, layer, lines, ui = {};
   const $ = (sel) => panel.querySelector(sel);
 
   function ensurePanel() {
@@ -497,9 +501,12 @@
     panel.innerHTML = `
       <div class="rtp-head">
         <span class="rtp-title">Road trip planner</span>
-        <button class="rtp-btn rtp-toggle" title="Show or hide the bubbles on the map">Bubbles: on</button>
-        <button class="rtp-btn rtp-autosave" title="Save every change as you make it. Turn off to save only when you click Save changes.">Autosave: on</button>
         <button class="rtp-btn rtp-min" title="Minimize">–</button>
+        <div class="rtp-tools">
+          <button class="rtp-btn rtp-toggle" title="Show or hide the bubbles on the map">Bubbles: on</button>
+          <button class="rtp-btn rtp-condensed" title="Shrink every bubble to its place and the whole days you spend there">Condensed: off</button>
+          <button class="rtp-btn rtp-autosave" title="Save every change as you make it. Turn off to save only when you click Save changes.">Autosave: on</button>
+        </div>
       </div>
       <div class="rtp-body">
         <div class="rtp-savebar">
@@ -537,6 +544,10 @@
       </div>`;
     document.documentElement.appendChild(panel);
 
+    lines = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    lines.setAttribute("class", "rtp-lines");
+    lines.innerHTML = `<g></g>`;
+    document.documentElement.appendChild(lines);
     layer = document.createElement("div");
     layer.className = "rtp-bubbles";
     document.documentElement.appendChild(layer);
@@ -610,6 +621,11 @@
       applyUi();
       store.set({ [UI]: ui });
     });
+    $(".rtp-condensed").addEventListener("click", () => {
+      ui.condensed = !ui.condensed;
+      applyUi();
+      store.set({ [UI]: ui });
+    });
     $(".rtp-autosave").addEventListener("click", () => {
       ui.autosaveOff = !ui.autosaveOff;
       if (!ui.autosaveOff && dirty) persist(true, true); // back on: save what's waiting
@@ -666,6 +682,12 @@
       if (b.classList.contains("rtp-newleg")) newLeg();
       else if (b.dataset.id && b.dataset.id !== trip.id) openLeg(b.dataset.id);
     });
+    $(".rtp-legtabs").addEventListener("contextmenu", (e) => {
+      const b = e.target.closest("button[data-id]");
+      if (!b || !group) return;
+      e.preventDefault();
+      legMenu(b.dataset.id, e.clientX, e.clientY);
+    });
     // Two clicks to take a leg out of the trip (it stays on screen, unsaved).
     $(".rtp-legremove").addEventListener("click", (e) => {
       const b = e.target;
@@ -701,6 +723,7 @@
     fillMyTrips();
   }
 
+  let builtLook = "";
   function applyUi() {
     panel.classList.toggle("rtp-collapsed", !!ui.collapsed);
     $(".rtp-min").textContent = ui.collapsed ? "+" : "–";
@@ -714,7 +737,12 @@
     $(".rtp-toggle").textContent = ui.bubblesOff ? "Bubbles: off" : "Bubbles: on";
     $(".rtp-autosave").textContent = ui.autosaveOff ? "Autosave: off" : "Autosave: on";
     $(".rtp-autosave").classList.toggle("rtp-btn-off", !!ui.autosaveOff);
+    $(".rtp-condensed").textContent = ui.condensed ? "Condensed: on" : "Condensed: off";
+    lines.classList.toggle("rtp-off", !!ui.bubblesOff);
     showSaveState();
+    // Condensed or the other legs' setting changed: build the bubbles again.
+    const look = `${!!ui.condensed}|${ui.otherLegs || ""}`;
+    if (look !== builtLook) { builtLook = look; refresh(); }
     if (ui.bubblesOff) closeNotepad(true); else scheduleTrace(100);
     applySize();
     layoutGen++; placeBubbles();
@@ -931,14 +959,60 @@
     refresh();
   }
 
-  // Shows another leg: Google Maps loads its route and the panel follows.
+  // Shows another leg (or saved trip) without reloading the page: its link is
+  // put in the address bar the way Google's own Back button does it, and Google
+  // Maps shows that route; the panel follows (check -> selectTrip, which takes
+  // `switchTo`). If Google hasn't taken it up in a few seconds, the page loads it.
+  let switchTo = null;
   async function openLeg(id) {
     const r = id === trip.id ? trip : sibs[id] || (await store.get(TRIP + id))[TRIP + id];
     if (!r || !r.url) return;
     persist(true);
+    closeNotepad(true);
+    closeMenu();
     await ask({ type: "tab:set", tripId: id }).catch(() => {});
-    location.href = r.url;
+    linkedId = id;
+    switchTo = id;
+    try {
+      const st = { index: ((history.state && history.state.index) || 0) + 1 };
+      history.pushState(st, "", r.url);
+      window.dispatchEvent(new PopStateEvent("popstate", { state: st }));
+    } catch (e) {
+      location.href = r.url;
+      return;
+    }
+    // Google rewrites the address (its view, ?entry=…) once it shows the route.
+    const pushed = location.href;
+    setTimeout(() => { if (location.href === pushed) location.reload(); }, 4000);
   }
+
+  // Right-click on a leg tab or on another leg's bubble.
+  let menu = null;
+  function legMenu(id, x, y) {
+    closeMenu();
+    const k = group ? group.legs.indexOf(id) : -1;
+    if (k < 0) return;
+    const name = C.legLabel(legRec(id), k);
+    menu = document.createElement("div");
+    menu.className = "rtp-menu";
+    menu.innerHTML = (id !== trip.id ? `<button data-do="here">Show ${esc(name)} here</button>` : "") +
+      `<button data-do="tab">Open ${esc(name)} in a new tab</button>`;
+    document.documentElement.appendChild(menu);
+    const r = menu.getBoundingClientRect();
+    menu.style.left = Math.min(x, window.innerWidth - r.width - 6) + "px";
+    menu.style.top = Math.min(y, window.innerHeight - r.height - 6) + "px";
+    menu.addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      closeMenu();
+      if (b.dataset.do === "here") openLeg(id);
+      else ask({ type: "openTrip", tripId: id }).catch(() => window.open(location.origin + "/maps", "_blank"));
+    });
+  }
+  function closeMenu() { if (menu) { menu.remove(); menu = null; } }
+  document.addEventListener("pointerdown", (e) => { if (menu && !menu.contains(e.target)) closeMenu(); }, true);
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeMenu(); }, true);
+  window.addEventListener("blur", () => closeMenu());
 
   // A new leg starts where the trip's last leg ends and, as a first guess,
   // heads back to where the trip began. Change the stops in Google as you like;
@@ -1305,7 +1379,7 @@
       const p = S.all[k - 1];
       prevArrive = p.arrive[p.arrive.length - 1];
     }
-    buildBubbles(sch, nextFollows, prevArrive);
+    buildBubbles(S, nextFollows, prevArrive);
   }
 
   // ---- Map bubbles ------------------------------------------------------------------
@@ -1314,56 +1388,20 @@
   //   bubbleMeta:  { kind: "stop" | "drive", key, dir, base, leg }
   let bubbleWorld = [], bubbleMeta = [];
 
-  // A week chart: 7 bars (S M T W T F S), midnight at the bottom; blue = the time
-  // spent there, gray (or the style picked in settings) = driving in on
-  // the arrival day and driving on on the leave day. A stay that
-  // touches more than one calendar week draws all of it on the same 7 bars,
-  // every week at full color. Days with nothing on them are faded.
-  //   items: core.stopChartItems ({ kind: "stay" | "drive", a, b })
-  function weekChart(items, tz) {
-    const weeks = new Map(); // week start date -> per weekday [{ a, b, drive }]
-    for (const it of items) {
-      for (const w of C.weekBars([[it.a, it.b]], tz)) {
-        if (!weeks.has(w.week)) weeks.set(w.week, C.DOW.map(() => []));
-        w.days.forEach((d, k) => { for (const [x, y] of d.fills) weeks.get(w.week)[k].push({ a: x, b: y, drive: it.kind === "drive" }); });
-      }
-    }
-    if (!weeks.size) return "";
-    const order = [...weeks.keys()].sort();
-    const days = C.DOW.map((name, k) => {
-      let bars = "";
-      for (const wk of order) {
-        for (const x of weeks.get(wk)[k]) {
-          const cls = x.drive ? ` class="rtp-wk-drive"` : "";
-          bars += `<i${cls} style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
-        }
-      }
-      return `<div class="rtp-wk-day${bars ? "" : " rtp-wk-off"}"><div class="rtp-wk-bar">${bars}</div><span>${name[0]}</span></div>`;
-    }).join("");
-    const title = order.map((w) => "Week of " + C.fmtDateStr(w)).join(" and ");
-    return `<div class="rtp-wk-wrap" title="${esc(title)}">${days}</div>`;
-  }
-
-  // "Arrive / Tue / Jun 1 / 9:46 AM PDT": one row, each part in its own column.
-  function whenRow(label, t, tz, cls) {
-    const [day, date] = C.fmtDay(t, tz).split(", ");
-    return `<span class="${cls}">${label}</span><span class="${cls}">${esc(day)}</span>` +
-      `<span class="${cls}">${esc(date || "")}</span><span class="${cls} rtp-b-t">${timeWithZone(C.fmtTime(t, tz))}</span>`;
-  }
-  // "9:46 AM PDT" → "9:46 AM" followed by a small "PDT" sitting on the same baseline.
-  function timeWithZone(s) {
-    const m = /^(.*\d\s*[AP]M)\s+(.+)$/i.exec(s);
-    return m ? `${esc(m[1])}<small class="rtp-b-tz">${esc(m[2])}</small>` : esc(s);
-  }
+  // Week charts and the Arrive/Leave rows are built in core.js (shared with the
+  // picture export on the settings page).
+  const weekChart = (items, tz) => C.weekChartHtml(items, tz);
+  const whenRow = (label, t, tz, cls) => C.whenRowHtml(label, t, tz, cls);
 
   // Notes you write on a bubble, kept in the route's record (so they're saved
   // with the trip, copied with it, exported and imported with it).
   //   stop:  "s:<stop id>"           -> trip.stops[id].note
   //   drive: "d:<from id>><to id>"   -> trip.driveNotes["<from id>><to id>"]
-  function noteOf(key) {
-    if (!trip) return "";
-    if (key.startsWith("s:")) { const r = trip.stops[key.slice(2)]; return (r && r.note) || ""; }
-    return (trip.driveNotes && trip.driveNotes[key.slice(2)]) || "";
+  function noteOf(key, rec) {
+    rec = rec || trip;
+    if (!rec) return "";
+    if (key.startsWith("s:")) { const r = rec.stops[key.slice(2)]; return (r && r.note) || ""; }
+    return (rec.driveNotes && rec.driveNotes[key.slice(2)]) || "";
   }
   function setNote(key, text) {
     if (!trip) return;
@@ -1378,8 +1416,8 @@
     }
     persist();
   }
-  const noteIcon = (key) => {
-    const n = noteOf(key);
+  const noteIcon = (key, rec) => {
+    const n = noteOf(key, rec);
     return n ? `<span class="rtp-b-noteic" title="${esc(n.length > 300 ? n.slice(0, 300) + "…" : n)}">✎</span>` : "";
   };
 
@@ -1393,63 +1431,108 @@
   // Stop bubbles (on each pin): letter and short name over the Arrive and Leave
   // rows, a week chart on the right (gold line where the trip starts or ends).
   // A third row has the drive on to the next stop ("B→C 6 hr 47 min").
+  // Condensed (panel button): only the letter, the place and its whole days
+  // there (midnight to midnight; blank when there are none).
+  // A saved trip's other legs get bubbles too, on our own dots and marked with
+  // their leg number ("2B"): click one to switch to that leg.
   // placeBubbles decides where each card goes: no overlaps, no pointer line
   // across another card. Click a card for notes on the stop, or its drive row
   // for notes on that drive.
-  //   prevArrive: when you got to this leg's first stop at the end of the leg before
-  function buildBubbles(sch, nextFollows, prevArrive) {
+  //   S: schedules(); nextFollows, prevArrive: for the leg on screen (see refresh)
+  function buildBubbles(S, nextFollows, prevArrive) {
     if (!layer) return;
-    const last = trip.order.length - 1;
-    const have = sch.dated && sch.arrive[last] != null;
     let html = "";
     const world = [], meta = [];
-    const pts = trip.order.map((id) => { const c = coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
-    const sides = C.bubbleSides(pts);
-    // A round trip (this route ends where it began, even if another leg
-    // follows): one bubble for both, the start on top and the end below a
-    // thin line, with no Leave row.
-    const round = last >= 2 && C.samePlace(trip.stops[trip.order[0]], trip.stops[trip.order[last]]);
-    // One stop's part of a card: name, arrive/leave, the drive on, week chart.
-    const section = (i, o) => {
-      const id = trip.order[i];
-      let rows = "", chartItems = [];
-      const hasLeave = !o.noLeave && (i < last || sch.nights[i] > 0 || nextFollows);
-      const tripStart = i === 0 && prevArrive == null;
-      // (a round trip's end counts even if another leg follows: it's back home)
-      const tripEnd = i === last && (!nextFollows || round);
-      if (have) {
-        const arr = i === 0 ? prevArrive : sch.arrive[i];
-        if (arr != null) rows += whenRow("Arrive", arr, sch.tz[i], "rtp-b-arr");
-        if (hasLeave) rows += whenRow("Leave", sch.depart[i], sch.tz[i], "rtp-b-lv");
-        chartItems = C.stopChartItems(sch, i, { prevArrive, hasLeave: i < last || sch.nights[i] > 0 || nextFollows, tripStart, tripEnd });
-      }
-      const chart = chartItems.length ? weekChart(chartItems, sch.tz[i]) : "";
-      const short = C.placeLabel(trip.stops[id].name || "");
-      const key = "s:" + id;
-      // The drive from here to the next stop (click it for notes on that drive).
-      let drv = "";
-      if (i < last) {
-        const leg = legs && legs[i], dkey = "d:" + id + ">" + trip.order[i + 1];
-        drv = `<div class="rtp-b-drv" data-note="${esc(dkey)}" title="Click for notes on this drive"><span class="rtp-b-letter rtp-b-route">${C.letter(i)}→${C.letter(i + 1)}</span>` +
-          `<span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span>${noteIcon(dkey)}</div>`;
-      }
-      return `<div class="rtp-b-stopcard${o.cls || ""}" data-note="${esc(key)}"><div class="rtp-b-left"><div class="rtp-b-main"><span class="rtp-b-letter">${C.letter(i)}</span><span class="rtp-b-name" title="${esc(trip.stops[id].name || "")}">${esc(short)}</span>${noteIcon(key)}</div>
-          ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}${drv}</div>${chart}</div>`;
+    const condensed = !!ui.condensed;
+    // One leg's bubbles.
+    //   L: { rec, sch, legs (drive times), nextFollows, prevArrive, other, num, skip (Set of stop indexes), order }
+    const legBubbles = (L) => {
+      const rec = L.rec, sch = L.sch, last = rec.order.length - 1;
+      const have = sch.dated && sch.arrive[last] != null;
+      const pts = rec.order.map((id) => { const c = L.other ? llOf(rec.stops[id]) : coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
+      const sides = C.bubbleSides(pts);
+      // A round trip (this route ends where it began, even if another leg
+      // follows): one bubble for both, the start on top and the end below a
+      // thin line, with no Leave row.
+      const round = last >= 2 && C.samePlace(rec.stops[rec.order[0]], rec.stops[rec.order[last]]);
+      const tag = (i) => (L.other ? L.num : "") + C.letter(i);
+      const icon = (key) => noteIcon(key, rec);
+      // One stop's part of a card: name, arrive/leave, the drive on, week chart.
+      const section = (i, o) => {
+        const id = rec.order[i], r = rec.stops[id] || {};
+        const key = "s:" + id;
+        const hasLeave = !o.noLeave && (i < last || sch.nights[i] > 0 || L.nextFollows);
+        const arr = i === 0 ? L.prevArrive : sch.arrive[i];
+        const notes = L.other ? "" : ` data-note="${esc(key)}"`;
+        const name = `<span class="rtp-b-letter">${tag(i)}</span>${o.alsoTag ? `<span class="rtp-b-letter">${o.alsoTag}</span>` : ""}` +
+          `<span class="rtp-b-name" title="${esc(r.name || "")}">${esc(C.placeLabel(r.name || ""))}</span>${icon(key)}`;
+        if (condensed) {
+          const n = sch.dated ? C.fullDaysBetween(arr, hasLeave ? sch.depart[i] : null, sch.tz[i]) : null;
+          const days = n ? `<span class="rtp-b-days" title="${n} whole day${n === 1 ? "" : "s"} here, midnight to midnight"><b>${n}</b> day${n === 1 ? "" : "s"}</span>` : "";
+          return `<div class="rtp-b-stopcard rtp-b-cond${o.cls || ""}"${notes}><div class="rtp-b-main"${L.other ? "" : ` title="Click for notes on this stop"`}>${name}${days}</div></div>`;
+        }
+        let rows = "", chartItems = [];
+        const tripStart = i === 0 && L.prevArrive == null;
+        // (a round trip's end counts even if another leg follows: it's back home)
+        const tripEnd = i === last && (!L.nextFollows || round);
+        if (have) {
+          if (arr != null) rows += whenRow("Arrive", arr, sch.tz[i], "rtp-b-arr");
+          if (hasLeave) rows += whenRow("Leave", sch.depart[i], sch.tz[i], "rtp-b-lv");
+          chartItems = C.stopChartItems(sch, i, { prevArrive: L.prevArrive, hasLeave: i < last || sch.nights[i] > 0 || L.nextFollows, tripStart, tripEnd });
+        }
+        const chart = chartItems.length ? weekChart(chartItems, sch.tz[i]) : "";
+        // The drive from here to the next stop (click it for notes on that drive).
+        let drv = "";
+        if (i < last) {
+          const leg = L.legs && L.legs[i], dkey = "d:" + id + ">" + rec.order[i + 1];
+          drv = `<div class="rtp-b-drv"${L.other ? "" : ` data-note="${esc(dkey)}" title="Click for notes on this drive"`}><span class="rtp-b-letter rtp-b-route">${tag(i)}→${C.letter(i + 1)}</span>` +
+            `<span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span>${icon(dkey)}</div>`;
+        }
+        return `<div class="rtp-b-stopcard${o.cls || ""}"${notes}><div class="rtp-b-left"><div class="rtp-b-stoppart"${L.other ? "" : ` title="Click for notes on this stop"`}><div class="rtp-b-main">${name}</div>
+            ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}</div>${drv}</div>${chart}</div>`;
+      };
+      rec.order.forEach((id, i) => {
+        if (!pts[i] || (round && i === last) || L.skip.has(i)) return;
+        const both = round && i === 0;
+        const key = (L.other ? "o:" + rec.id + ":" : "") + "s:" + id;
+        const inner = !both ? section(i, {})
+          : condensed ? section(0, { alsoTag: tag(last) })
+          : section(0, { cls: " rtp-b-top" }) + section(last, { noLeave: true, cls: " rtp-b-bottom" });
+        const tip = L.other ? `Leg ${L.num}: click to switch to this leg. Right-click to open it in a new tab.` : "Click for notes";
+        html += `<div class="rtp-bubble rtp-stop-b${!L.other && (i === last || both) ? " rtp-last" : ""}${both ? " rtp-round" : ""}${L.other ? " rtp-other" : ""}${condensed ? " rtp-cond" : ""}" data-key="${esc(key)}"${L.other ? ` data-leg="${esc(rec.id)}"` : ""}><div class="rtp-b-stem"></div><div class="rtp-b-box" title="${esc(tip)}">
+            <div class="rtp-b-card">${inner}</div>
+          </div></div>`;
+        world.push(pts[i]);
+        meta.push({
+          kind: "stop", key, side: sides.stop, base: condensed ? 10 : 14, order: L.order + i, other: L.other,
+          stop: L.other ? null : i, also: both && !L.other ? last : null,
+          pin: L.other ? "ours" : i === last || both ? "pin" : "dot", letter: tag(i), title: C.placeLabel(rec.stops[id].name || "")
+        });
+      });
     };
-    trip.order.forEach((id, i) => {
-      if (!pts[i] || (round && i === last)) return;
-      const both = round && i === 0;
-      const key = "s:" + id;
-      const inner = both
-        ? section(0, { cls: " rtp-b-top" }) + section(last, { noLeave: true, cls: " rtp-b-bottom" })
-        : section(i, {});
-      html += `<div class="rtp-bubble rtp-stop-b${i === last || both ? " rtp-last" : ""}${both ? " rtp-round" : ""}" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
-          <div class="rtp-b-card">${inner}</div>
-        </div></div>`;
-      world.push(pts[i]);
-      const short = C.placeLabel(trip.stops[id].name || "");
-      meta.push({ kind: "stop", key, side: sides.stop, base: 14, order: i, stop: i, also: both ? last : null, pin: i === last || both ? "pin" : "dot", letter: C.letter(i), title: short });
-    });
+
+    const others = S.k >= 0 && group && ui.otherLegs !== "off";
+    if (!others) {
+      legBubbles({ rec: trip, sch: S.cur, legs, nextFollows, prevArrive, other: false, skip: new Set(), order: 0 });
+    } else {
+      // Where two legs meet at a place, its bubble is drawn once (core.sharedStopSkips).
+      const recs = S.ids.map(legRec);
+      const skips = C.sharedStopSkips(recs.map((r) => ({ stops: r ? r.order.map((id) => r.stops[id]) : [], follow: !!(r && r.follow) })), S.k);
+      S.ids.forEach((id, j) => {
+        const rec = recs[j];
+        if (!rec || !rec.order || !rec.order.length) return;
+        const skip = new Set();
+        rec.order.forEach((_, i) => { if (skips.has(`${j}:${i}`)) skip.add(i); });
+        if (j === S.k) { legBubbles({ rec, sch: S.cur, legs, nextFollows, prevArrive, other: false, skip, order: 0 }); return; }
+        const sch = S.all[j];
+        let pa = null;
+        if (j > 0 && sch.follows && !sch.blocked) { const p = S.all[j - 1]; pa = p.arrive[p.arrive.length - 1]; }
+        const nf = j < S.ids.length - 1 && !!(recs[j + 1] || {}).follow;
+        const L = rec.legs && rec.legs.length === rec.order.length - 1 ? rec.legs : null;
+        legBubbles({ rec, sch, legs: L, nextFollows: nf, prevArrive: pa, other: true, num: j + 1, skip, order: 100 + j * 40 });
+      });
+    }
+    buildLines(others ? S : null);
     // An open notepad survives the rebuild (you may be typing in it).
     const open = openNote && layer.querySelector(".rtp-bubble.rtp-open");
     layer.innerHTML = html;
@@ -1591,9 +1674,16 @@
       if (!box) return;
       e.stopPropagation();
       const el = box.closest(".rtp-bubble");
+      if (el.dataset.leg) { openLeg(el.dataset.leg); return; } // another leg: show it
       if (e.target.closest(".rtp-pad-x, .rtp-pad-done")) { closeNotepad(); return; }
       const part = e.target.closest("[data-note]");
       if (!el.classList.contains("rtp-open")) openNotepad(el, part ? part.dataset.note : null);
+    });
+    layer.addEventListener("contextmenu", (e) => {
+      const el = e.target.closest(".rtp-bubble[data-leg]");
+      if (!el || !e.target.closest(".rtp-b-box")) return;
+      e.preventDefault();
+      legMenu(el.dataset.leg, e.clientX, e.clientY);
     });
     // Scrolling over a bubble still zooms the map (except inside the notepad).
     layer.addEventListener("wheel", (e) => {
@@ -1793,10 +1883,12 @@
     const g = geom(!!freshGeom);
     const show = cam && g && !unknownMotion;
     layer.classList.toggle("rtp-hidden", !show);
+    if (lines) lines.classList.toggle("rtp-hidden", !show);
     if (!show) return;
     // Fade a little during a big, fast zoom.
     const fast = zoomTo && Math.abs(zoomTo.target - cam.zoom) > 0.75;
     layer.style.opacity = fast ? "0.35" : "";
+    placeLines(g);
     const els = layer.children;
     const pts = [], inside = [];
     for (let k = 0; k < els.length; k++) {
@@ -1836,6 +1928,81 @@
     }
   }
 
+  // ---- The other legs' roads ----------------------------------------------------------
+  // Google draws only the leg on screen. A saved trip's other legs are drawn
+  // by us, in an SVG over the map: dashed straight lines between their stops,
+  // or (settings page: "OpenStreetMap roads") the road itself from OSRM, asked
+  // for once per leg with only the stops' coordinates. Paths are in world units
+  // (x LINE_K, from lineOrigin) and placeLines moves and scales them with the map.
+  const LINE_K = 1 << 20;
+  let lineSet = [], lineKey = "", lineOrigin = [0, 0], lineS = null;
+  const shapes = {}; // stops' coordinates -> [[lat, lng], ...] | "wait" | "fail"
+  function buildLines(S) {
+    if (!lines) return;
+    lineS = S;
+    const osm = ui.otherLegs === "osm";
+    const here = trip ? trip.order.map((id) => trip.stops[id]) : [];
+    const sets = [];
+    if (S) S.ids.forEach((id, j) => {
+      const r = legRec(id);
+      if (j === S.k || !r || !r.order) return;
+      const ll = r.order.map((s) => llOf(r.stops[s])).filter(Boolean);
+      if (!ll.length) return;
+      let road = null;
+      if (osm && ll.length > 1) {
+        const key = ll.map((c) => c.lat.toFixed(5) + "," + c.lng.toFixed(5)).join(";");
+        if (Array.isArray(shapes[key])) road = shapes[key];
+        else if (!shapes[key]) fetchShape(key, ll);
+      }
+      sets.push({
+        pts: (road || ll.map((c) => [c.lat, c.lng])).map((p) => C.toWorld(p[0], p[1])),
+        // a dot on each stop, except where Google already has a pin
+        dots: r.order.map((s) => r.stops[s]).filter((x) => llOf(x) && !here.some((h) => C.samePlace(h, x))).map((x) => C.toWorld(x.lat, x.lng)),
+        road: !!road
+      });
+    });
+    lineSet = sets;
+    let html = "";
+    if (sets.length) {
+      lineOrigin = sets[0].pts[0];
+      const P = (w) => {
+        let dx = w[0] - lineOrigin[0];
+        if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+        return (dx * LINE_K).toFixed(1) + " " + ((w[1] - lineOrigin[1]) * LINE_K).toFixed(1);
+      };
+      for (const s of sets) {
+        if (s.pts.length < 2) continue;
+        const d = "M" + s.pts.map(P).join("L"), cls = s.road ? " rtp-ln-road" : "";
+        html += `<path class="rtp-ln-case${cls}" d="${d}"/><path class="rtp-ln${cls}" d="${d}"/>`;
+      }
+      const dd = sets.flatMap((s) => s.dots).map((w) => "M" + P(w) + "l0.01 0").join("");
+      if (dd) html += `<path class="rtp-dot-o" d="${dd}"/><path class="rtp-dot-i" d="${dd}"/>`;
+    }
+    lines.classList.toggle("rtp-osm", osm);
+    if (html !== lineKey) { lineKey = html; lines.firstChild.innerHTML = html; }
+    placeLines(geom(false));
+  }
+  function fetchShape(key, ll) {
+    shapes[key] = "wait";
+    ask({ type: "roadShape", coords: ll })
+      .then((enc) => {
+        shapes[key] = C.decodePolyline(enc);
+        if (lineS) { buildLines(lineS); layoutGen++; placeBubbles(); }
+      })
+      .catch(() => { shapes[key] = "fail"; }); // stays a dashed line
+  }
+  function placeLines(g) {
+    if (!lines || !cam || !g || !lineSet.length) return;
+    const W = C.worldSize(cam.zoom), a = W / LINE_K;
+    let dx = lineOrigin[0] - cam.x;
+    if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
+    lines.firstChild.setAttribute("transform",
+      `matrix(${a} 0 0 ${a} ${(g.cx + dx * W).toFixed(2)} ${(g.cy + (lineOrigin[1] - cam.y) * W).toFixed(2)})`);
+    // Only over the map (not Google's side panel).
+    const clip = `inset(${Math.round(g.r.top)}px ${Math.round(window.innerWidth - g.r.right)}px ${Math.round(window.innerHeight - g.r.bottom)}px ${Math.round(Math.max(g.r.left, g.side))}px)`;
+    if (lines._clip !== clip) { lines._clip = clip; lines.style.clipPath = clip; }
+  }
+
   // Lays the bubbles out for points pts (screen px). Keeps them off Google's
   // pins, our drive dots, the route line, the panel and the side panel.
   function layoutNow(pts, inside, g) {
@@ -1846,7 +2013,7 @@
       if (!last || Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) >= 5) route.push(p);
     };
     const stopK = {};
-    bubbleMeta.forEach((m, k) => { if (m.kind === "stop") { stopK[m.stop] = k; if (m.also != null) stopK[m.also] = k; } });
+    bubbleMeta.forEach((m, k) => { if (m.kind === "stop" && !m.other) { stopK[m.stop] = k; if (m.also != null) stopK[m.also] = k; } });
     const obstacles = [];
     const items = pts.map((p, k) => {
       const m = bubbleMeta[k] || {}, z = bubbleSizes[k] || { w: 0, h: 0 };
@@ -1865,6 +2032,19 @@
       const A = pts[stopK[k - 1]], B = pts[stopK[k]];
       if (a && a.path) for (const w of a.path) add(C.worldToScreen(cam, w, g.cx, g.cy));
       else if (A && B) for (let t = 0; t <= 1; t += 0.02) add([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
+    }
+    // The other legs' roads (ours), too.
+    for (const ln of lineSet) {
+      let prev = null;
+      for (const w of ln.pts) {
+        const p = C.worldToScreen(cam, w, g.cx, g.cy);
+        if (prev && Math.hypot(p[0] - prev[0], p[1] - prev[1]) > 24) {
+          const n = Math.min(60, Math.ceil(Math.hypot(p[0] - prev[0], p[1] - prev[1]) / 12));
+          for (let t = 1; t < n; t++) add([prev[0] + (p[0] - prev[0]) * t / n, prev[1] + (p[1] - prev[1]) * t / n]);
+        }
+        add(p);
+        prev = p;
+      }
     }
     const avoid = [];
     if (panel && panel.style.display !== "none") {
@@ -2072,7 +2252,10 @@
     if (panel) panel.style.display = "none";
     if (layer) { closeNotepad(true); layer.innerHTML = ""; }
     closeCalendar();
+    closeMenu();
     bubbleWorld = []; bubbleMeta = [];
+    lineSet = []; lineKey = "";
+    if (lines) lines.firstChild.innerHTML = "";
   }
 
   // The on/off switch (settings page or toolbar popup). Off hides the panel and

@@ -37,6 +37,9 @@
     async sendMessage(msg) {
       if (msg.type === "tab:get") return { ok: true, result: sessionStorage.getItem(P + "tab") || "" };
       if (msg.type === "tab:set") { sessionStorage.setItem(P + "tab", msg.tripId); return { ok: true, result: true }; }
+      // A test can hand road shapes in: window.__rtpShapes = [encoded polyline, ...] (used in turn).
+      if (msg.type === "roadShape" && window.__rtpShapes && window.__rtpShapes.length) return { ok: true, result: window.__rtpShapes.shift() };
+      if (msg.type === "openTrip") { window.__rtpOpened = (window.__rtpOpened || []).concat(msg.tripId); return { ok: true, result: true }; }
       return { ok: false, error: "Not available in the test harness: " + msg.type };
     }
   };

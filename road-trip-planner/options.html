@@ -59,6 +59,13 @@
         <label class="row"><input type="radio" name="drivestyle" value="gray-road"> <i class="sw sw-gray-road"></i> Gray road, gold dashes</label>
         <label class="row"><input type="radio" name="drivestyle" value="gray-road-moving"> <i class="sw sw-gray-road sw-moving"></i> Gray road, gold dashes (moving)</label>
       </fieldset>
+      <fieldset class="drivestyle">
+        <legend>A saved trip's other legs on the map</legend>
+        <label class="row"><input type="radio" name="otherlegs" value="dashed"> <i class="sw sw-dashed"></i> Dashed lines between the stops <span class="muted">(default)</span></label>
+        <label class="row"><input type="radio" name="otherlegs" value="osm"> <i class="sw sw-osmroad"></i> The roads, from OpenStreetMap</label>
+        <label class="row"><input type="radio" name="otherlegs" value="off"> <i class="sw sw-none"></i> Don't show them</label>
+        <p class="hint">Google Maps shows one leg's route at a time. The other legs' bubbles and roads are drawn by the planner; click one of their bubbles to switch to that leg. The OpenStreetMap roads come from its routing service (router.project-osrm.org), which is sent only the stops' map coordinates, once per leg.</p>
+      </fieldset>
       <div class="row">
         <button id="resetpos">Reset the panel's position and size</button>
         <span class="muted">It goes back to its normal size, in the corner that covers the least of your route.</span>
@@ -67,6 +74,7 @@
 
     <p class="foot">Your trips are stored only in this browser (chrome.storage.local). Exported files stay wherever you save them.</p>
   </main>
+  <script src="lib/tz-lookup.js"></script>
   <script src="core.js"></script>
   <script src="options.js"></script>
 </body>

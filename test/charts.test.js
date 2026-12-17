@@ -17,7 +17,7 @@ test("first stop: driving from leaving to arriving, no blue", () => {
   assert.deepEqual(it, [{ kind: "drive", a: sch.depart[0], b: sch.arrive[1] }]);
 });
 
-test("middle stop: driving in on the arrival day, blue stay, gold on cut at midnight", () => {
+test("middle stop: driving in on the arrival day, blue stay, the drive on until it ends", () => {
   const it = core.stopChartItems(sch, 1, { hasLeave: true });
   assert.deepEqual(it.map((x) => x.kind), ["drive", "stay", "drive"]);
   assert.equal(it[0].a, sch.depart[0]);
@@ -25,7 +25,7 @@ test("middle stop: driving in on the arrival day, blue stay, gold on cut at midn
   assert.equal(it[1].a, sch.arrive[1]);
   assert.equal(it[1].b, sch.depart[1]);
   assert.equal(it[2].a, sch.depart[1]);
-  assert.equal(it[2].b, at("2027-05-29", "00:00")); // only the leave day
+  assert.equal(it[2].b, sch.arrive[2]); // past midnight, into the next day
 });
 
 test("last stop: driving from midnight to arriving", () => {

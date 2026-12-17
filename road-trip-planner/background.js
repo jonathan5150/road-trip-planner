@@ -5,6 +5,10 @@
 //  - Fallback only, when Google's page can't be read: OSRM driving times and
 //    Nominatim place lookups (OpenStreetMap). Only stop coordinates or stop
 //    names are sent, never your dates, nights or trip names.
+//  - If you choose "OpenStreetMap roads" for the other legs of a saved trip
+//    (settings page): the road shape of each of those legs from OSRM, again
+//    sent only the stops' coordinates.
+importScripts("core.js"); // RTPCore: polyline helpers
 
 const OSRM = "https://router.project-osrm.org/route/v1/driving/";
 const NOMINATIM = "https://nominatim.openstreetmap.org/search?format=json&limit=1&q=";
@@ -61,6 +65,23 @@ async function route(coords) {
   return legs;
 }
 
+// The road between the stops of one leg, as an encoded polyline (OSRM's full
+// shape, thinned to about 20 m). Kept, so each leg is asked for once.
+async function roadShape(coords) {
+  const path = coords.map((c) => `${c.lng.toFixed(5)},${c.lat.toFixed(5)}`).join(";");
+  const key = "shape:" + path;
+  const cached = await chrome.storage.local.get(key);
+  if (cached[key]) return cached[key];
+  const res = await fetch(OSRM + path + "?overview=full&geometries=polyline&steps=false");
+  if (!res.ok) throw new Error("Routing failed (" + res.status + ")");
+  const j = await res.json();
+  if (j.code !== "Ok" || !j.routes || !j.routes.length) throw new Error("No driving route found between these stops");
+  const C = self.RTPCore;
+  const line = C.encodePolyline(C.simplifyLine(C.decodePolyline(j.routes[0].geometry), 0.0002));
+  await chrome.storage.local.set({ [key]: line });
+  return line;
+}
+
 const tabKey = (id) => "tab:" + id;
 
 async function openTrip(tripId) {
@@ -97,6 +118,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         }
         case "route":
           sendResponse({ ok: true, result: await route(msg.coords) });
+          break;
+        case "roadShape":
+          sendResponse({ ok: true, result: await roadShape(msg.coords) });
           break;
         default:
           sendResponse({ ok: false, error: "Unknown request" });

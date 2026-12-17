@@ -30,8 +30,9 @@ panel position and bubble setting.
 
 **The panel** appears whenever Google Maps shows directions.
 - **Moving and minimizing:** drag it by its blue header, minimize it with
-  "–", hide the map bubbles with "Bubbles: on/off", and turn automatic saving
-  on or off with "Autosave" (see Saving trips). Drag any edge or
+  "–", hide the map bubbles with "Bubbles: on/off", shrink them with
+  "Condensed" (see Bubbles), and turn automatic saving on or off with
+  "Autosave" (see Saving trips). Drag any edge or
   corner to resize it (the list scrolls inside if it's short); double-click
   an edge to get the normal size back. It remembers where you put it and
   how big you made it. Until you move it, it picks a corner that covers as little of
@@ -69,18 +70,28 @@ panel position and bubble setting.
 - **Week chart:** seven small bars, S M T W T F S underneath. Each bar is one
   day, midnight at the bottom and midnight at the top; the blue part is the
   time spent there; gray is driving (or gold, or a little road, if you pick
-  one in settings): the drive in on the arrival day and the drive on on the
-  leave day (up to midnight). Arrive Tuesday noon and leave
+  one in settings): the drive in on the arrival day and the whole drive on,
+  until you get there (a late drive adds the next day). Arrive Tuesday noon and leave
   Wednesday noon: the top half of Tue and the bottom half of Wed are blue,
   with gray below and above them for the drives, and the other five days are
-  faded. A stay across two calendar weeks (Saturday to Sunday, say) shows
-  both weeks' days at full color on the same seven bars.
+  faded. A stay or drive that goes past Saturday midnight shows the full
+  week, a thin line, then just the following days (Sunday on, up to a week
+  of them).
 - **Notes:** click a bubble and it opens into a small notepad for that stop
-  (click its drive row instead for notes on that drive) (where you're staying, plans, reminders). Notes save as you type,
+  (click its drive row instead for notes on that drive) (where you're staying, plans, reminders).
+  Each part (a stop's name and times, and its drive row) lights up gray under
+  the mouse to show it has its own notes. Notes save as you type,
   belong to the trip (saved, copied, exported and imported with it) and
   stay with their stop when you change the route. A stop or drive row with
   notes shows a small ✎; hover it to read them. Close with Done, ×, Esc or a click
   elsewhere. Scrolling over a bubble still zooms the map.
+
+- **Condensed: on/off** (panel header): every bubble shrinks to its letter,
+  its place ("Stockton, IL") and the whole days you spend there, counted
+  midnight to midnight in that place's time zone: arrive Friday at noon and
+  leave Sunday morning, and Saturday is 1 day. Where you have no whole day
+  (a one-night stop, the trip's start and end) the days are left blank.
+  Click a condensed bubble for its notes as usual.
 
 They follow the map while you drag and zoom, and snap to the exact spot once
 the map stops.
@@ -113,7 +124,17 @@ it back.
 Google route: say Leg 1 out to your destination, Leg 2 the way back, or a leg
 of day trips around one area.
 - **Tabs** under the save bar show the trip's legs. Click one and Google Maps
-  switches to that leg's route.
+  switches to that leg's route in place, without reloading the page (if
+  Google doesn't take it up within a few seconds, the page loads it instead).
+  Right-click a tab to open that leg in a new tab. The browser's Back button
+  goes back through the legs you've looked at.
+- **All legs on one map:** the legs you aren't looking at are drawn too,
+  with their own bubbles ("2B" is Leg 2's stop B) on small blue-ringed dots,
+  joined by dashed lines (or by the roads themselves: settings page, "The
+  roads, from OpenStreetMap"). Google only draws the leg on screen.
+  Click another leg's bubble to switch to that leg; right-click it to open
+  that leg in a new tab. Where two legs meet at one place, it gets one
+  bubble. The settings page can also hide the other legs.
 - **+ New leg** opens a new route from where the trip's last leg ends back to
   where the trip began. Change its stops in Google as you like; the route
   you build becomes the new leg.
@@ -146,10 +167,18 @@ Options):
 - **On/off:** switch the planner off and the panel and bubbles disappear from
   every Google Maps tab at once; switch it on and they're back. Nothing is
   deleted: trips, dates, nights and notes stay as they were.
-- **Your trips:** each saved trip has an **Open** button that opens it on
-  Google Maps in a new tab (as the toolbar menu's Open does). Tick the trips
-  you want (all by default) and **Export** downloads them as a `.json` file,
-  with their legs, dates, nights and notes.
+- **Your trips:** each saved trip has three buttons:
+  - **Open** opens it on Google Maps in a new tab (as the toolbar menu's Open does);
+  - **Link** shows a plain Google Maps directions link to copy or share: one
+    for the whole trip when all its places fit in one Google route (10
+    places), plus one per leg. Links have the places only, not your dates,
+    nights or notes;
+  - **Picture** saves a PNG: the trip's stop bubbles (as on the map, with
+    their week charts) in a long column, each with its notes beside it, read
+    top to bottom A, B, C, D (a round trip's start and end are separate).
+
+  Tick the trips you want (all by default) and **Export** downloads them as a
+  `.json` file, with their legs, dates, nights and notes.
 - **Import trips:** drop an exported file on the page or choose it. Trips are
   merged: a trip already here is replaced only if the file's copy is newer,
   and nothing is deleted. Files exported before legs existed still import
@@ -158,8 +187,10 @@ Options):
 - **Map:** turn the bubbles on or off, choose how driving looks in the week
   charts (**Gray**, the default; **Gold**; **Black road, gold dashes**;
   **Gray road, gold dashes**; or either road **(moving)**, its dashes rolling
-  top to bottom as if you were driving; the map changes right away), and
-  reset the panel's position and size.
+  top to bottom as if you were driving; the map changes right away), how a
+  saved trip's other legs show (**Dashed lines**, the default; **The roads,
+  from OpenStreetMap**; or **Don't show them**), and reset the panel's
+  position and size.
 
 ## Where the drive times come from
 
@@ -185,7 +216,9 @@ warning at the bottom. Those estimates can be hours off on long trips.
   and bubbles live. It is declared as a content script, which needs no extra
   permission prompt.
 - **`router.project-osrm.org` and `nominatim.openstreetmap.org`:** used only
-  for the fallback above. OSRM receives the stops' coordinates. Nominatim
+  for the fallback above, and by OSRM for the other legs' roads if you pick
+  "The roads, from OpenStreetMap" in settings (once per leg; the road is
+  kept). OSRM receives the stops' coordinates. Nominatim
   receives a stop's name, and only when Google's page gave no coordinates for
   it. Nothing else is ever sent: no trip names, dates, nights, or anything
   about you.
@@ -194,7 +227,8 @@ warning at the bottom. Those estimates can be hours off on long trips.
 
 Everything stays in `chrome.storage.local` on your computer. The extension
 never adds your data to Google's URLs and has no server of its own. The only
-network requests are the optional OpenStreetMap fallback described above.
+network requests are the optional OpenStreetMap fallback and road shapes
+described above, which send only the stops' map coordinates.
 Export files are written only when you click Export.
 
 To keep bubbles off the road, the planner looks at the map picture Google
@@ -227,9 +261,18 @@ happens inside the page; the picture is never saved or sent anywhere.
    settings. Rename it, export, delete, import the file: it's back. Click Open
    next to it on the settings page, and in the toolbar menu: each opens it
    on Google Maps.
+   Click Link: the link opens the same route on Google Maps. Click Picture:
+   a PNG downloads with every stop and its notes.
 8. On a saved trip, click **+ New leg**: Google shows a route back to the
    start, a second leg tab appears, and its dates start when Leg 1 ends.
    Change a night on Leg 1 and switch back: Leg 2's dates have moved.
+   Leg 2's bubbles ("2A"…) and a dashed line show while you're on Leg 1:
+   click one and the map switches to Leg 2 without reloading; press Back
+   (a few times) and you're on Leg 1 again, each leg with its own stops.
+   Right-click a leg tab or another leg's bubble: "Open … in a new tab".
+   In settings pick "The roads, from OpenStreetMap": the dashed lines turn
+   into roads that stay on the map's roads as you zoom. Turn Condensed on:
+   names and whole days only (blank for one-night stops).
 9. Drag the map slowly, flick it, wheel-zoom, use the +/– buttons and
    double-click: bubbles stay on their pins (a brief fade during a big fast
    zoom is expected).

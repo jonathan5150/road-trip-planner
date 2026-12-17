@@ -17,7 +17,7 @@ const read = (f) => fs.readFileSync(path.join(ext, f), "utf8");
   const onlyContent = process.argv[3] === "content-only";
   const src = `(async()=>{${shim}
     if (window.__rtpShim) window.__rtpShim.runtime.id = undefined; window.__rtpShim = shim; window.__roadTripPlanner=false;
-    document.querySelectorAll(".rtp-panel,.rtp-bubbles,#rtp-css").forEach(e=>e.remove());
+    document.querySelectorAll(".rtp-panel,.rtp-bubbles,.rtp-lines,.rtp-menu,#rtp-css").forEach(e=>e.remove());
     const st=document.createElement("style");st.id="rtp-css";st.textContent=${JSON.stringify(css)};document.head.appendChild(st);
     ${onlyContent ? "" : tzStub + read("core.js")}
     (function(chrome){${read("content.js")}})(shim);

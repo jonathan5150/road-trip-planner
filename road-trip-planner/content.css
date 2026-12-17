@@ -18,6 +18,7 @@
 .rtp-panel [hidden] { display: none !important; }
 .rtp-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 5px;
   padding: 8px 8px 8px 12px;
@@ -27,6 +28,8 @@
   user-select: none;
   touch-action: none;
 }
+/* the switches get a row of their own under the title */
+.rtp-tools { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 5px; }
 .rtp-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rtp-btn {
   border: 0;
@@ -293,6 +296,39 @@
 /* Third row of a stop card: the drive on to the next stop. */
 .rtp-b-drv { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-weight: 700; font-size: 11.5px; border-radius: 6px; margin-left: -3px; padding: 1px 3px; }
 .rtp-b-drv:hover { background: #f1f3f4; }
+/* the stop's own part (name, arrive, leave): highlights like the drive row, for its notes */
+.rtp-b-stoppart { border-radius: 6px; margin-left: -3px; padding: 1px 3px; }
+.rtp-b-stoppart:hover { background: #f1f3f4; }
+/* Condensed (panel button): the place and its whole days there, nothing else. */
+.rtp-b-stopcard.rtp-b-cond { display: block; }
+.rtp-b-cond .rtp-b-name { max-width: 190px; }
+.rtp-b-days { flex: none; margin-left: 2px; padding: 0 6px; border-radius: 8px; background: #e8f0fe; color: #174ea6; font-size: 10.5px; font-weight: 500; line-height: 16px; }
+.rtp-b-days b { font-weight: 700; }
+.rtp-b-stopcard.rtp-b-cond + .rtp-b-stopcard.rtp-b-cond { margin-top: 3px; }
+/* The trip's other legs: click to show that leg (no notes from here). */
+.rtp-bubble.rtp-other .rtp-b-box { --card: #f8f9fa; opacity: 0.93; }
+.rtp-bubble.rtp-other .rtp-b-box:hover { opacity: 1; box-shadow: 0 0 0 2px #1a73e8, 0 2px 10px rgba(0, 0, 0, 0.3); }
+.rtp-other .rtp-b-letter { background: #fff; color: #1a73e8; box-shadow: inset 0 0 0 1.5px #1a73e8; }
+.rtp-other .rtp-b-letter.rtp-b-route { color: #5f6368; box-shadow: inset 0 0 0 1.5px #5f6368; }
+.rtp-other .rtp-b-stoppart:hover, .rtp-other .rtp-b-drv:hover { background: none; }
+
+/* The other legs' roads and stops, drawn by us under the bubbles (placeLines
+   moves them with the map; the strokes keep their width at every zoom). */
+.rtp-lines { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; overflow: visible; pointer-events: none; z-index: 999; transition: opacity 0.12s; }
+.rtp-lines.rtp-hidden { opacity: 0; }
+.rtp-lines.rtp-off { display: none; }
+.rtp-lines path { fill: none; vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.rtp-lines .rtp-ln-case { stroke: #fff; stroke-opacity: 0.85; stroke-width: 6px; }
+.rtp-lines .rtp-ln { stroke: #1a73e8; stroke-width: 3px; stroke-linecap: butt; stroke-dasharray: 9 6; }
+.rtp-lines .rtp-ln-case.rtp-ln-road { stroke: #1967d2; stroke-opacity: 0.9; stroke-width: 7px; }
+.rtp-lines .rtp-ln.rtp-ln-road { stroke: #8ab4f8; stroke-width: 4.5px; stroke-linecap: round; stroke-dasharray: none; }
+.rtp-lines .rtp-dot-o { stroke: #1a73e8; stroke-width: 12px; }
+.rtp-lines .rtp-dot-i { stroke: #fff; stroke-width: 6px; }
+
+/* Right-click menu on a leg tab or another leg's bubble. */
+.rtp-menu { position: fixed; z-index: 2147483001; min-width: 190px; padding: 5px 0; background: #fff; border-radius: 8px; box-shadow: 0 3px 14px rgba(0, 0, 0, 0.28); font: 13px/1.3 "Google Sans", Roboto, Arial, sans-serif; }
+.rtp-menu button { display: block; width: 100%; padding: 7px 14px; border: 0; background: none; color: #202124; font: inherit; text-align: left; cursor: pointer; white-space: nowrap; }
+.rtp-menu button:hover { background: #f1f3f4; }
 .rtp-b-noteic {
   flex: none;
   width: 14px; height: 14px;
@@ -320,10 +356,12 @@
 .rtp-b-lv { color: #0b5323; }
 .rtp-b-road { color: #b06000; font-size: 10.5px; font-weight: 500; margin-top: 1px; }
 /* Week chart: 7 bars, Sunday first, midnight at the bottom; blue = time spent,
-   gray (or the style picked in settings) = driving. A stay across two weeks
-   draws both on the same bars, at full color. Empty days are faded. */
+   gray (or the style picked in settings) = driving. A stay past Saturday
+   midnight adds a thin line, then the following week's days. Empty days are
+   faded. */
 .rtp-wk-wrap { flex: none; display: flex; gap: 2px; font-weight: 400; }
 .rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 10px; }
+.rtp-wk-split { flex: none; width: 1.5px; margin: 0 1px 10px; background: #5f6368; border-radius: 1px; }
 .rtp-wk-bar { position: relative; width: 10px; height: 46px; background: #e3e5e8; border-radius: 2px; }
 .rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; }
 /* Driving in the week charts (settings page: "Drive time in the week

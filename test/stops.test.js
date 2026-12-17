@@ -105,6 +105,21 @@ test("pickTrip: keeps the current trip while it shares a stop; unrelated route -
   assert.equal(core.pickTrip([a, b], [stop("seattle"), stop("denver"), stop("chicago")], b, null), a);
 });
 
+test("pickTrip: Back to another leg of the same saved trip picks that leg", () => {
+  const l1 = tripFor([stop("seattle"), stop("boise"), stop("denver")]);
+  const l2 = tripFor([stop("denver"), stop("phoenix")]);
+  Object.assign(l1, { id: "l1", group: "g" });
+  Object.assign(l2, { id: "l2", group: "g" });
+  // On leg 2, Google goes back to leg 1's route (Denver is in both).
+  assert.equal(core.pickTrip([l1, l2], [stop("seattle"), stop("boise"), stop("denver")], l2, l2), l1);
+  // An edit of leg 2 that happens to share Denver stays leg 2.
+  assert.equal(core.pickTrip([l1, l2], [stop("denver"), stop("phoenix"), stop("tucson")], l2, l2), l2);
+  // Another trip's identical route doesn't steal it.
+  const other = tripFor([stop("seattle"), stop("boise"), stop("denver")]);
+  Object.assign(other, { id: "x", group: "h" });
+  assert.equal(core.pickTrip([other, l2], [stop("seattle"), stop("boise"), stop("denver")], l2, l2), l2);
+});
+
 test("pickTrip: a single shared stop isn't enough to reuse an old trip", () => {
   const a = tripFor([stop("seattle"), stop("denver"), stop("chicago")]);
   assert.equal(core.pickTrip([a], [stop("seattle"), stop("portland")], null, null), null);
