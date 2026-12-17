@@ -43,5 +43,5 @@ bubbles + dashed or OpenStreetMap roads, switched in place), Condensed bubbles, 
   isolated world). Crowded bubbles don't auto-compact yet (Condensed is manual).
 - Non-English Google ("Details" button) unsupported.
 
-Last updated: 2026-12-16. v2.12.0: all legs on one map, in-place leg switching, Condensed,
-picture A→D. v2.9.4 is pushed; 2.10–2.12 not yet.
+Last updated: 2026-12-17. v2.12.0 (all legs on one map, in-place leg switching, Condensed,
+picture A→D) pushed to main.
