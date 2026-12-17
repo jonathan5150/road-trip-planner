@@ -89,3 +89,18 @@ body.off section.power { background: #f1f3f4; }
 .switch input:checked + i::after { transform: translateX(18px); }
 .switch input:focus-visible + i { outline: 2px solid #1a73e8; outline-offset: 2px; }
 .switch .hint { display: block; margin-top: 2px; }
+
+/* Drive time style choice, each with a little sample bar. */
+fieldset.drivestyle { border: 0; padding: 0; margin: 14px 0 0; }
+fieldset.drivestyle legend { font-size: 13px; font-weight: 600; padding: 0; }
+fieldset.drivestyle .row { margin-top: 6px; }
+.sw { display: inline-block; width: 10px; height: 26px; border-radius: 2px; flex: none; }
+.sw-gray { background: #80868b; }
+.sw-gold { background: #f9ab00; }
+.sw-asphalt, .sw-gray-road {
+  background: #202124 repeating-linear-gradient(to bottom, #f9ab00 0 3px, transparent 3px 6px) center 0 / 1.5px 6px repeat-y;
+}
+.sw-gray-road { background-color: #80868b; }
+.sw-moving { animation: sw-dashes 0.6s linear infinite; }
+@keyframes sw-dashes { from { background-position: center 0; } to { background-position: center 6px; } }
+@media (prefers-reduced-motion: reduce) { .sw-moving { animation: none; } }

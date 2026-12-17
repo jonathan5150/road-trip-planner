@@ -117,3 +117,28 @@ test("pickTrip: after a reload, this tab's trip wins", () => {
   assert.equal(core.pickTrip([a, b], [stop("seattle"), stop("denver")], null, a), a);
   assert.equal(core.pickTrip([a, b], [stop("seattle"), stop("denver")], null, null), b); // saved preferred
 });
+
+test("swapping a stop for another keeps the nights it had", () => {
+  const t = tripFor([stop("seattle"), stop("denver"), stop("chicago"), stop("newyork")]);
+  setNights(t, { "Denver, Colorado": 2, "Chicago, Illinois": 1, "New York": 4 });
+  t.stops[t.order[1]].leave = "10:00";
+  // Denver -> Boise (same slot): 2 nights and its leave time carry over.
+  core.applyStops(t, [stop("seattle"), stop("boise"), stop("chicago"), stop("newyork")]);
+  assert.deepEqual(nightsOf(t), [0, 2, 1, 4]);
+  assert.equal(t.stops[t.order[1]].leave, "10:00");
+  // Last stop swapped too: New York's 4 nights go to Portland.
+  core.applyStops(t, [stop("seattle"), stop("boise"), stop("chicago"), stop("portland")]);
+  assert.deepEqual(nightsOf(t), [0, 2, 1, 4]);
+  // Change Boise to 5, then put Denver back: Denver has its own 2 nights.
+  t.stops[t.order[1]].nights = 5;
+  core.applyStops(t, [stop("seattle"), stop("denver"), stop("chicago"), stop("portland")]);
+  assert.deepEqual(nightsOf(t), [0, 2, 1, 4]);
+});
+
+test("a plain added stop still starts at 0, even after a removal elsewhere", () => {
+  const t = tripFor([stop("seattle"), stop("denver"), stop("chicago"), stop("newyork")]);
+  setNights(t, { "Denver, Colorado": 2, "Chicago, Illinois": 1, "New York": 4 });
+  // Denver removed, Boise added after Chicago: not a swap.
+  core.applyStops(t, [stop("seattle"), stop("chicago"), stop("boise"), stop("newyork")]);
+  assert.deepEqual(nightsOf(t), [0, 1, 0, 4]);
+});

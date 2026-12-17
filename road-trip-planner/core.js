@@ -244,12 +244,14 @@
     const ids = prev.concat(others);
     const recs = ids.map((id) => trip.stops[id]);
     const match = matchStops(recs, stops, { positional: true, prevOrderLength: prev.length });
+    const fresh = new Set();
     const order = stops.map((s, i) => {
       let id;
       if (match[i] >= 0) id = ids[match[i]];
       else {
         id = "s" + trip.nextStop++;
         trip.stops[id] = { nights: 0, leave: "" };
+        fresh.add(id);
       }
       const r = trip.stops[id];
       if (s.placeId) r.placeId = s.placeId;
@@ -259,12 +261,40 @@
       r.seen = trip.gen;
       return id;
     });
+    inheritReplaced(trip, prev, order, fresh);
     trip.order = order;
     // Keep removed stops so re-adding them restores their settings, but cap it.
     const extra = Object.keys(trip.stops).filter((id) => !order.includes(id))
       .sort((a, b) => (trip.stops[b].seen || 0) - (trip.stops[a].seen || 0));
     extra.slice(40).forEach((id) => delete trip.stops[id]);
     return order;
+  }
+
+  // A new stop that takes the place of one you removed (same spot in the
+  // route: between the same two stops that stayed) keeps the removed stop's
+  // nights and leave time. Several swapped in one gap pair up in order.
+  function inheritReplaced(trip, prev, order, fresh) {
+    if (!fresh.size || !prev.length) return;
+    const kept = new Set(order.filter((id) => !fresh.has(id) && prev.includes(id)));
+    let i = 0;
+    while (i < order.length) {
+      if (!fresh.has(order[i])) { i++; continue; }
+      let j = i;
+      while (j < order.length && fresh.has(order[j])) j++;
+      const left = i > 0 ? order[i - 1] : null, right = j < order.length ? order[j] : null;
+      const pl = left == null ? -1 : kept.has(left) ? prev.indexOf(left) : NaN;
+      const pr = right == null ? prev.length : kept.has(right) ? prev.indexOf(right) : NaN;
+      if (pl < pr) {
+        const gone = prev.slice(pl + 1, pr).filter((id) => !order.includes(id));
+        order.slice(i, j).forEach((id, k) => {
+          const old = gone[k] && trip.stops[gone[k]];
+          if (!old) return;
+          trip.stops[id].nights = old.nights || 0;
+          trip.stops[id].leave = old.leave || "";
+        });
+      }
+      i = j;
+    }
   }
 
   // How many of `stops` are in the trip's current route.
@@ -498,6 +528,46 @@
     return maxWeeks && weeks.length > maxWeeks ? weeks.slice(0, maxWeeks) : weeks;
   }
 
+  // What stop i's week chart shows (times in ms):
+  //   { kind: "stay" }  blue: from arriving to leaving
+  //   { kind: "drive" } driving in, on the arrival day, and driving on,
+  //                     on the leave day (cut at that day's midnight)
+  // o: { prevArrive (a following leg's first stop), hasLeave, tripStart, tripEnd }
+  function stopChartItems(sch, i, o) {
+    o = o || {};
+    const tz = sch.tz[i], last = sch.arrive.length - 1, out = [];
+    const dayOf = (t) => { const d = dateIn(t, tz); return [zonedToUtc(d, "00:00", tz), zonedToUtc(addDays(d, 1), "00:00", tz)]; };
+    const arr = i === 0 ? o.prevArrive : sch.arrive[i];
+    const dep = o.hasLeave ? sch.depart[i] : null;
+    if (i > 0 && arr != null && sch.depart[i - 1] != null) {
+      const a = Math.max(dayOf(arr)[0], sch.depart[i - 1]);
+      if (arr > a) out.push({ kind: "drive", a, b: arr });
+    }
+    if (!o.tripStart && arr != null) {
+      const b = dep != null ? dep : arr;
+      if (b > arr) out.push({ kind: "stay", a: arr, b });
+      else if (!o.tripEnd && !out.length) out.push({ kind: "stay", a: arr, b: arr + 30 * 60e3 });
+    }
+    if (dep != null && i < last && sch.arrive[i + 1] != null) {
+      const b = Math.min(dayOf(dep)[1], sch.arrive[i + 1]);
+      if (b > dep) out.push({ kind: "drive", a: dep, b });
+    }
+    return out;
+  }
+
+  // The same place (a round trip's start and end): same Google place, within
+  // ~200 m, or the same town as the bubbles show it ("775 N 1st St, Breese, IL"
+  // and "Breese, Illinois" are both "Breese") when within ~15 km.
+  function samePlace(a, b) {
+    if (!a || !b) return false;
+    if (a.placeId && b.placeId && a.placeId === b.placeId) return true;
+    const ll = hasLL(a) && hasLL(b);
+    if (ll && Math.abs(a.lat - b.lat) < 0.002 && Math.abs(a.lng - b.lng) < 0.002) return true;
+    const n = (x) => shortPlaceName(String(x.name || "")).trim().toLowerCase().replace(/\s+/g, " ");
+    if (!n(a) || n(a) !== n(b)) return false;
+    return !ll || (Math.abs(a.lat - b.lat) < 0.14 && Math.abs(a.lng - b.lng) < 0.18);
+  }
+
   // Whole days spent at stop i: the days between arriving and leaving, not
   // counting either one (those are driving days). 2 nights -> 1 full day.
   function fullDays(sch, i) {
@@ -577,6 +647,45 @@
       return p;
     }
     return first;
+  }
+
+  // US states (and DC) and Canadian provinces: name -> abbreviation.
+  const STATES = {
+    alabama: "AL", alaska: "AK", arizona: "AZ", arkansas: "AR", california: "CA", colorado: "CO",
+    connecticut: "CT", delaware: "DE", "district of columbia": "DC", florida: "FL", georgia: "GA",
+    hawaii: "HI", idaho: "ID", illinois: "IL", indiana: "IN", iowa: "IA", kansas: "KS", kentucky: "KY",
+    louisiana: "LA", maine: "ME", maryland: "MD", massachusetts: "MA", michigan: "MI", minnesota: "MN",
+    mississippi: "MS", missouri: "MO", montana: "MT", nebraska: "NE", nevada: "NV", "new hampshire": "NH",
+    "new jersey": "NJ", "new mexico": "NM", "new york": "NY", "north carolina": "NC", "north dakota": "ND",
+    ohio: "OH", oklahoma: "OK", oregon: "OR", pennsylvania: "PA", "rhode island": "RI",
+    "south carolina": "SC", "south dakota": "SD", tennessee: "TN", texas: "TX", utah: "UT", vermont: "VT",
+    virginia: "VA", washington: "WA", "west virginia": "WV", wisconsin: "WI", wyoming: "WY",
+    "puerto rico": "PR", alberta: "AB", "british columbia": "BC", manitoba: "MB", "new brunswick": "NB",
+    "newfoundland and labrador": "NL", "nova scotia": "NS", ontario: "ON", "prince edward island": "PE",
+    quebec: "QC", "québec": "QC", saskatchewan: "SK", yukon: "YT", "northwest territories": "NT", nunavut: "NU"
+  };
+  const STATE_CODES = new Set(Object.values(STATES));
+
+  // The state or province in a Google place name, as its abbreviation:
+  // "Breese, Illinois 62230" -> "IL", "…, Interior, SD 57750" -> "SD". "" if none.
+  function stateOf(name) {
+    const parts = String(name || "").split(",").map((p) => p.trim()).filter(Boolean);
+    for (let k = parts.length - 1; k >= 1; k--) {
+      const p = parts[k].replace(/\s+[A-Z]\d[A-Z](\s?\d[A-Z]\d)?$/i, "").replace(/\s+\d{5}(-\d{4})?$/, "").trim();
+      if (/^[A-Z]{2}$/.test(p) && STATE_CODES.has(p)) return p;
+      const full = STATES[p.toLowerCase()];
+      if (full) return full;
+    }
+    return "";
+  }
+
+  // A bubble's name: the short name plus its state ("Breese, IL",
+  // "Glacier National Park, MT"); just the short name when there's no state.
+  function placeLabel(name) {
+    const short = shortPlaceName(name);
+    const st = stateOf(name);
+    if (!st || short === st || STATES[short.toLowerCase()] === st) return short;
+    return short + ", " + st;
   }
 
   const letter = (i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1));
@@ -1164,7 +1273,7 @@
     parseView, parseDataBlob, findStopEntries, parseRouteUrl, routeDataOf,
     normName, identityKey, identityKeys, matchStops, newTrip, applyStops, sharedCount, pickTrip,
     tzOffset, zonedToUtc, dateIn, addDays, daysBetween, nextAt, computeSchedule, chainSchedules, fullDays,
-    weekBars, DOW,
+    weekBars, DOW, stopChartItems, samePlace, stateOf, placeLabel,
     validDate, validTime,
     fmtDur, fmtMiles, fmtDay, fmtTime, fmtWhen, fmtDateStr, fmtClock, letter, shortPlaceName,
     DUR_RE, parseDurationText, collectDurationItems, pickLegTotals,

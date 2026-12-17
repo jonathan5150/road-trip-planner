@@ -169,3 +169,18 @@ test("notes stay with their stop when the route changes, and travel in exports",
   assert.equal(back.trips[0].stops[portland].note, "Hotel downtown");
   assert.equal(Object.values(back.trips[0].driveNotes)[0], "Lunch in Olympia");
 });
+
+test("bubble names get the state's abbreviation", () => {
+  const L = core.placeLabel;
+  assert.equal(L("Breese, Illinois 62230"), "Breese, IL");
+  assert.equal(L("100 S Main St, Stockton, IL 61085"), "Stockton, IL");
+  assert.equal(L("Big Badlands Overlook, Interior, SD 57750"), "Big Badlands Overlook, SD");
+  assert.equal(L("Glacier National Park, Montana"), "Glacier National Park, MT");
+  assert.equal(L("Olympia, Washington"), "Olympia, WA");
+  assert.equal(L("Washington, District of Columbia"), "Washington, DC");
+  assert.equal(L("Banff, AB T1L, Canada"), "Banff, AB");
+  assert.equal(L("Glacier National Park"), "Glacier National Park");
+  assert.equal(L("Montana"), "Montana");
+  assert.equal(L("Paris, France"), "Paris");
+  assert.equal(L("47.6, -122.3"), "47.6, -122.3");
+});

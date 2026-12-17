@@ -4,7 +4,7 @@
 const C = globalThis.RTPCore;
 const TRIP = "rtp.trip.";   // one Google route (a leg)
 const GROUP = "rtp.group."; // a saved trip: its name and legs
-const UI = "rtp.ui";        // { pos, collapsed, bubblesOff }
+const UI = "rtp.ui";        // { pos, size, collapsed, bubblesOff, autosaveOff, driveStyle }
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -166,7 +166,26 @@ window.addEventListener("drop", (e) => e.preventDefault());
 
 // ---- Map settings (shared with the planner panel through rtp.ui) ----
 async function getUi() { return (await chrome.storage.local.get(UI))[UI] || {}; }
-async function renderUi() { $("bubbles").checked = !(await getUi()).bubblesOff; }
+const DRIVE_STYLES = {
+  gray: "Dark gray", gold: "Gold",
+  asphalt: "Black road, gold dashes", "asphalt-moving": "Black road, gold dashes (moving)",
+  "gray-road": "Gray road, gold dashes", "gray-road-moving": "Gray road, gold dashes (moving)"
+};
+async function renderUi() {
+  const ui = await getUi();
+  $("bubbles").checked = !ui.bubblesOff;
+  // (v2.8.0's "concrete" is the gray road now; anything unknown is the default)
+  const saved = ui.driveStyle === "concrete" ? "gray-road" : ui.driveStyle;
+  const style = DRIVE_STYLES[saved] ? saved : "gray";
+  for (const r of document.querySelectorAll('input[name="drivestyle"]')) r.checked = r.value === style;
+}
+for (const r of document.querySelectorAll('input[name="drivestyle"]')) r.addEventListener("change", async (e) => {
+  if (!e.target.checked) return;
+  const ui = await getUi();
+  if (e.target.value === "gray") delete ui.driveStyle; else ui.driveStyle = e.target.value;
+  await chrome.storage.local.set({ [UI]: ui });
+  say(`Drive time in the week charts: ${DRIVE_STYLES[e.target.value]}.`);
+});
 $("bubbles").addEventListener("change", async (e) => {
   const ui = await getUi();
   ui.bubblesOff = !e.target.checked;

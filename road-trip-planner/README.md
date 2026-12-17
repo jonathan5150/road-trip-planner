@@ -30,7 +30,8 @@ panel position and bubble setting.
 
 **The panel** appears whenever Google Maps shows directions.
 - **Moving and minimizing:** drag it by its blue header, minimize it with
-  "–", and hide the map bubbles with "Bubbles: on/off". Drag any edge or
+  "–", hide the map bubbles with "Bubbles: on/off", and turn automatic saving
+  on or off with "Autosave" (see Saving trips). Drag any edge or
   corner to resize it (the list scrolls inside if it's short); double-click
   an edge to get the normal size back. It remembers where you put it and
   how big you made it. Until you move it, it picks a corner that covers as little of
@@ -50,36 +51,35 @@ panel position and bubble setting.
 **Bubbles** on the map:
 - **Stop bubbles** (one per stop): on the left, the stop's letter and name
   over an Arrive row (green) and a Leave row (dark green), with the word,
-  weekday, date and time each in their own even column; on the right, a week
-  chart. A street address shows as its town ("775 N 1st St, Breese, IL" →
-  "Breese"); a named place keeps its name ("Glacier National Park"). Hover the
-  name for the full one.
-- **Drive bubbles** (e.g. "A→B"): the drive time. Each points at a dot on the
-  road itself, halfway along that drive, and sits beside the road (to the
-  right or left of a north–south road, above or below an east–west one),
-  in the space between its two stops' bubbles where there's room.
+  weekday, date and time each in their own even column, and under them the
+  drive on to the next stop ("B→C 6 hr 47 min"); on the right, a week chart.
+  Names are short, with the state's abbreviation: a street address shows as
+  its town ("775 N 1st St, Breese, IL" → "Breese, IL"); a named place keeps
+  its name ("Glacier National Park, MT"). Hover the name for the full one.
+- **Round trips:** when the route ends where it began (even if the trip has
+  another leg after it), the first and last stops share one bubble: the start on top (leave time, first drive, chart)
+  and the end below a thin line (arrival and chart, no leave row). Click
+  either half for that stop's notes.
 - **Placement:** stop bubbles prefer one side of the route (above for a
   mostly east–west trip, left for north–south) and move to another side, or
   further out on a longer line, when that's crowded. Bubbles never overlap,
   no pointer line crosses another bubble, and they keep off the pins, the
-  drive dots, the route line where they can, the panel and Google's side
-  panel.
-- **Pointer lines** run from each bubble right to its point: the stop's pin,
-  or the dot on the road.
+  route line where they can, the panel and Google's side panel.
+- **Pointer lines** run from each bubble right to its stop's pin.
 - **Week chart:** seven small bars, S M T W T F S underneath. Each bar is one
   day, midnight at the bottom and midnight at the top; the blue part is the
-  time spent there. Arrive Tuesday noon and leave Wednesday noon: the top half
-  of Tue and the bottom half of Wed are blue, and the other five days are
+  time spent there; dark gray is driving (or gold, or a little road, if you
+  pick one in settings): the drive in on the arrival day and the drive on on the leave
+  day (up to midnight). Arrive Tuesday noon and leave
+  Wednesday noon: the top half of Tue and the bottom half of Wed are blue,
+  with dark gray below and above them for the drives, and the other five days are
   faded. A stay across two calendar weeks (Saturday to Sunday, say) shows
-  both: one week bright and the other's blue faded, swapping every 2 seconds.
-  The first stop gets a gold line at the day and time you leave; the last
-  stop a gold line when you arrive (or its stay in blue if you give it
-  nights).
+  the first week bright and the following week's part (Sunday on) faded.
 - **Notes:** click a bubble and it opens into a small notepad for that stop
-  or drive (where you're staying, plans, reminders). Notes save as you type,
+  (click its drive row instead for notes on that drive) (where you're staying, plans, reminders). Notes save as you type,
   belong to the trip (saved, copied, exported and imported with it) and
-  stay with their stop when you change the route. A bubble with notes shows
-  a small ✎; hover it to read them. Close with Done, ×, Esc or a click
+  stay with their stop when you change the route. A stop or drive row with
+  notes shows a small ✎; hover it to read them. Close with Done, ×, Esc or a click
   elsewhere. Scrolling over a bubble still zooms the map.
 
 They follow the map while you drag and zoom, and snap to the exact spot once
@@ -87,7 +87,9 @@ the map stops.
 
 **Your settings stick to the stops, not the route text.** Add, remove,
 reorder or rename stops and every stop keeps its nights and leave time. A
-removed stop gets its settings back if you add it again. Reloading the page
+removed stop gets its settings back if you add it again. Swap a stop for a
+different place (type over "Portland" with "Salem") and the new place takes
+over the old one's nights and leave time. Reloading the page
 restores everything. A route that shares no stops with the current trip
 starts a fresh trip. The old one is kept, and going back to its route brings
 it back.
@@ -96,6 +98,12 @@ it back.
 - **Save trip:** asks for a name inside the panel. After that, every change
   (stops, route option, dates, nights) is saved to that trip automatically,
   and the panel shows "Saved as …".
+- **Autosave: on/off** (panel header, on by default): turn it off to save
+  only when you choose. Your changes (dates, nights, leave times, notes,
+  stops) then stay on screen with "unsaved changes" and a **Save changes**
+  button; nothing is written until you click it. Turning Autosave back on
+  saves what's waiting. Closing the tab with unsaved changes asks first;
+  opening another trip or route drops them.
 - **Save as new trip:** copies the open saved trip (all of its legs) under a
   new name, and further changes go to the copy.
 - **My trips** (panel dropdown): switches this tab to another saved trip.
@@ -144,8 +152,11 @@ Options):
   merged: a trip already here is replaced only if the file's copy is newer,
   and nothing is deleted. Files exported before legs existed still import
   (each trip becomes a one-leg trip).
-- **Map:** turn the bubbles on or off, and reset the panel's position and
-  size.
+- **Map:** turn the bubbles on or off, choose how driving looks in the week
+  charts (**Dark gray**, the default; **Gold**; **Black road, gold dashes**;
+  **Gray road, gold dashes**; or either road **(moving)**, its dashes rolling
+  top to bottom as if you were driving; the map changes right away), and
+  reset the panel's position and size.
 
 ## Where the drive times come from
 
@@ -183,43 +194,52 @@ never adds your data to Google's URLs and has no server of its own. The only
 network requests are the optional OpenStreetMap fallback described above.
 Export files are written only when you click Export.
 
-To place the drive bubbles on the road, the planner looks at the map picture
-Google has already drawn in your tab and finds the route line in it. That
+To keep bubbles off the road, the planner looks at the map picture Google
+has already drawn in your tab and finds the route line in it. That
 happens inside the page; the picture is never saved or sent anywhere.
 
 ## Manual test checklist
 
 1. 3 stops (e.g. Seattle → Portland → Boise): stop bubbles above the pins,
-   drive bubbles beside the road, each drive dot on the blue route line, Google's leg
-   times in the panel. Pick a start date with the calendar (flip a month
+   each with its drive on to the next stop (A→B, B→C), Google's leg times in
+   the panel. Pick a start date with the calendar (flip a month
    first: the date mustn't change until you click a day) and 2 nights in
    Portland, and check the arrival dates and times.
 2. Cross-country with a leg over 24 hours (e.g. San Diego → Chicago → Miami →
    Boston): the first leg shows "31 hr"-style times, and the first and last
-   stops' charts show a gold line at leaving and arriving.
-3. Add a stop in the middle, give it a night, reorder it, remove it: the
-   other stops keep their nights.
-4. Reload the page: everything comes back (start date, leave time, nights).
-5. Save the trip, close the tab, open it from the toolbar button: same
+   stops' charts show drive time at leaving and arriving.
+3. Round trip (Breese → Stockton → Badlands → Breese): one Breese bubble,
+   start on top, end below a line with no Leave row. Every chart shows the
+   drives (dark gray) on the arrival and leave days. In settings, pick each
+   drive style in turn: the charts change at once; the (moving) roads' dashes
+   roll downward.
+4. Turn Autosave off, change a night: "unsaved changes" and Save changes
+   appear; reload and the change is gone. Change it again, click Save
+   changes, reload: it's kept.
+5. Add a stop in the middle, give it a night, reorder it, remove it: the
+   other stops keep their nights. Change a stop to a different place (type
+   over Portland with Salem): the new place gets Portland's nights.
+6. Reload the page: everything comes back (start date, leave time, nights).
+7. Save the trip, close the tab, open it from the toolbar button: same
    settings. Rename it, export, delete, import the file: it's back.
-6. On a saved trip, click **+ New leg**: Google shows a route back to the
+8. On a saved trip, click **+ New leg**: Google shows a route back to the
    start, a second leg tab appears, and its dates start when Leg 1 ends.
    Change a night on Leg 1 and switch back: Leg 2's dates have moved.
-7. Drag the map slowly, flick it, wheel-zoom, use the +/– buttons and
+9. Drag the map slowly, flick it, wheel-zoom, use the +/– buttons and
    double-click: bubbles stay on their pins (a brief fade during a big fast
    zoom is expected).
-8. Pick a different route option in Google's list: leg times update, and the
-   drive dots move onto the new road.
-9. North–south trip (e.g. Seattle → Sacramento → Los Angeles): stop bubbles
-   on the left, drive bubbles beside the road; no pointer line crosses a
-   bubble.
-10. Click a bubble, write a note, click Done: ✎ appears. Save the trip, reload:
+10. Pick a different route option in Google's list: leg times update in the
+   panel and in the bubbles' drive rows.
+11. North–south trip (e.g. Seattle → Sacramento → Los Angeles): stop bubbles
+   on the left; no pointer line crosses a bubble.
+12. Click a bubble, write a note, click Done: ✎ appears. Click a drive row
+    (A→B): it opens that drive's notes instead. Save the trip, reload:
     the note is back. Export it from the settings page, delete the trip,
     import the file: the note is back again.
-11. Drag the panel's left edge, bottom edge and bottom-right corner: it
+13. Drag the panel's left edge, bottom edge and bottom-right corner: it
     resizes and the list scrolls when short. Reload: same size. Double-click
     an edge: normal size.
-12. Turn the planner off with the toolbar popup's switch: the panel and
+14. Turn the planner off with the toolbar popup's switch: the panel and
     bubbles vanish and the icon shows OFF. Turn it on: the same trip, dates
     and notes come back.
 
@@ -235,11 +255,9 @@ happens inside the page; the picture is never saved or sent anywhere.
   when the map stops.
 - After a quick flick, the map's coasting is estimated. If it is off, the
   bubbles correct themselves when the map stops (about a second).
-- Drive dots are found by looking for Google's violet-blue route line. If a
-  leg runs off screen, its dot uses the nearest visible part of the route, or
-  sits halfway along a straight line between the stops until you zoom out. If
-  Google changes the route's color, the dots fall back to that straight-line
-  middle.
+- The route line is found by looking for Google's violet-blue color. If
+  Google changes it, bubbles keep off a straight line between the stops
+  instead of the real road.
 - Bubbles don't know about Google's own labels on the map (like its "38 hr"
   route box), so one can sit on top of those.
 - Starting a map drag on top of a bubble doesn't move the map (the bubble

@@ -30,7 +30,7 @@
   }
   const TRIP = "rtp.trip.";            // + id -> one route's record (see core.newTrip)
   const GROUP = "rtp.group.";          // + id -> saved trip: name and its legs (core.newGroup)
-  const UI = "rtp.ui";                 // { pos, size: { w, h }, collapsed, bubblesOff, placed }
+  const UI = "rtp.ui";                 // { pos, size: { w, h }, collapsed, bubblesOff, autosaveOff, driveStyle, placed }
   const DEFAULTS = "rtp.defaults";     // last used { start, leave }
   const OFF = "rtp.off";               // true: switched off (settings page / popup); trips are kept
 
@@ -61,10 +61,31 @@
   let off = null;         // the on/off switch: null until read, then true / false
 
   // ---- Saving ------------------------------------------------------------------
+  // With autosave off (the panel's "Autosave" button), your changes to the trip
+  // (dates, nights, leave times, notes, its stops) stay on screen until you
+  // click "Save changes"; housekeeping (Google's drive times) still saves.
   let saveTimer = null;
-  function persist(now) {
+  let savedSig = null;     // what the trip's own settings were when last written
+  let dirty = false;       // unsaved changes while autosave is off
+  const autosave = () => !ui.autosaveOff;
+  function userSig(t) {
+    if (!t) return "";
+    return JSON.stringify([t.start, t.leave, t.name, t.order.map((id) => {
+      const r = t.stops[id] || {};
+      return [id, r.nights || 0, r.leave || "", r.note || ""];
+    }), t.driveNotes || {}]);
+  }
+  const markSaved = () => { savedSig = userSig(trip); setDirty(false); };
+  function setDirty(v) {
+    if (dirty === v) return;
+    dirty = v;
+    if (panel) showSaveState();
+  }
+  // force: an explicit save (Save changes, Save trip, leg changes).
+  function persist(now, force) {
     if (!trip) return;
     clearTimeout(saveTimer);
+    if (!force && !autosave() && savedSig != null && userSig(trip) !== savedSig) { setDirty(true); return; }
     const write = () => {
       if (!trip) return;
       trip.updatedAt = Date.now();
@@ -81,10 +102,13 @@
         if (JSON.stringify(sum) !== JSON.stringify(r.summary)) { r.summary = sum; r.writer = PAGE; out[TRIP + id] = r; }
       });
       store.set(out);
+      markSaved();
     };
     if (now) write(); else saveTimer = setTimeout(write, 200);
   }
   window.addEventListener("pagehide", () => { if (saveTimer) persist(true); });
+  // Closing the tab with unsaved changes (autosave off): ask first.
+  window.addEventListener("beforeunload", (e) => { if (dirty && !autosave()) { e.preventDefault(); e.returnValue = ""; } });
 
   function rememberDefaults() {
     if (!trip) return;
@@ -170,6 +194,7 @@
     if (ch.newValue.writer === PAGE) return;
     const groupWas = trip.group;
     trip = ch.newValue;
+    markSaved();
     if (route) C.applyStops(trip, route.stops);
     buildList();
     refresh();
@@ -219,6 +244,7 @@
       created = true;
     }
     const switched = !trip || chosen.id !== trip.id;
+    if (switched) { savedSig = created ? null : userSig(chosen); setDirty(false); }
     C.applyStops(chosen, stops);
     if (created) await importV1(chosen, stops);
     trip = chosen;
@@ -472,11 +498,13 @@
       <div class="rtp-head">
         <span class="rtp-title">Road trip planner</span>
         <button class="rtp-btn rtp-toggle" title="Show or hide the bubbles on the map">Bubbles: on</button>
+        <button class="rtp-btn rtp-autosave" title="Save every change as you make it. Turn off to save only when you click Save changes.">Autosave: on</button>
         <button class="rtp-btn rtp-min" title="Minimize">–</button>
       </div>
       <div class="rtp-body">
         <div class="rtp-savebar">
           <span class="rtp-saved"></span>
+          <button class="rtp-sbtn rtp-primary rtp-savechg" hidden>Save changes</button>
           <button class="rtp-sbtn rtp-save">Save trip</button>
           <select class="rtp-addto" title="Add this route to one of your saved trips as its next leg"></select>
           <button class="rtp-sbtn rtp-saveas">Save as new trip</button>
@@ -582,6 +610,13 @@
       applyUi();
       store.set({ [UI]: ui });
     });
+    $(".rtp-autosave").addEventListener("click", () => {
+      ui.autosaveOff = !ui.autosaveOff;
+      if (!ui.autosaveOff && dirty) persist(true, true); // back on: save what's waiting
+      applyUi();
+      store.set({ [UI]: ui });
+    });
+    $(".rtp-savechg").addEventListener("click", () => persist(true, true));
 
     // Names are asked for inline, never in a browser dialog. The same box
     // names a new trip, a copy of the trip, or the leg on screen.
@@ -606,7 +641,7 @@
       form.hidden = true;
       if (saveMode === "leg") {
         trip.name = typed && typed !== `Leg ${legIndex() + 1}` ? typed : "";
-        persist(true);
+        persist(true, true);
       } else if (saveMode === "saveas" && group) copyTrip(typed || defaultName());
       else saveNewTrip(typed || defaultName());
       refresh();
@@ -671,10 +706,35 @@
     $(".rtp-min").textContent = ui.collapsed ? "+" : "–";
     $(".rtp-min").title = ui.collapsed ? "Expand" : "Minimize";
     layer.classList.toggle("rtp-off", !!ui.bubblesOff);
+    // How driving looks in the week charts (settings page): dark gray (default),
+    // gold, or a black or gray road with gold dashes, still or moving.
+    const ds = driveStyle(ui.driveStyle);
+    for (const st of ["gold", "asphalt", "gray-road"]) layer.classList.toggle("rtp-drive-" + st, ds.look === st);
+    layer.classList.toggle("rtp-drive-moving", ds.moving);
     $(".rtp-toggle").textContent = ui.bubblesOff ? "Bubbles: off" : "Bubbles: on";
+    $(".rtp-autosave").textContent = ui.autosaveOff ? "Autosave: off" : "Autosave: on";
+    $(".rtp-autosave").classList.toggle("rtp-btn-off", !!ui.autosaveOff);
+    showSaveState();
     if (ui.bubblesOff) closeNotepad(true); else scheduleTrace(100);
     applySize();
     layoutGen++; placeBubbles();
+  }
+
+  function showSaveState() {
+    if (!panel) return;
+    const waiting = dirty && !autosave();
+    $(".rtp-saved").innerHTML = (group ? `Saved as <b>${esc(group.name)}</b>` : `<span class="rtp-muted">Not saved</span>`) +
+      (waiting ? ` <span class="rtp-unsaved">· unsaved changes</span>` : "");
+    $(".rtp-savechg").hidden = !waiting;
+  }
+
+  // rtp.ui.driveStyle -> { look: "" (dark gray) | "gold" | "asphalt" | "gray-road", moving }.
+  // ("concrete" from v2.8.0 is the gray road now; v2.8.1's vanishing roads fall back to the default.)
+  function driveStyle(v) {
+    const m = /^(gold|asphalt|gray-road|concrete)(-moving)?$/.exec(v || "");
+    if (!m) return { look: "", moving: false };
+    const look = m[1] === "concrete" ? "gray-road" : m[1];
+    return { look, moving: !!m[2] && look !== "gold" };
   }
 
   function setStart(v) {
@@ -778,12 +838,12 @@
     Object.assign(trip, { saved: true, group: g.id, name: "", follow: false, url: cleanUrl(location.href) });
     group = g; sibs = {};
     store.set({ [GROUP + g.id]: g });
-    persist(true);
+    persist(true, true);
   }
 
   // "Save as new trip": copies every leg; the copy is what you edit from now on.
   function copyTrip(name) {
-    persist(true);
+    persist(true, true);
     const g = C.newGroup(newId(), name);
     const out = {}, newIds = {};
     for (const id of group.legs) newIds[id] = newId();
@@ -819,7 +879,7 @@
     Object.assign(trip, { saved: true, group: g.id, name: "", follow: g.legs.length > 1, url: cleanUrl(location.href) });
     await store.set({ [GROUP + g.id]: g });
     await loadGroup();
-    persist(true);
+    persist(true, true);
     refresh();
     fillMyTrips();
   }
@@ -847,7 +907,7 @@
     Object.assign(trip, { saved: false, group: "", follow: false, name: "" });
     group = null; sibs = {};
     if (g.legs.length) store.set({ [GROUP + g.id]: g }); else store.remove(GROUP + g.id);
-    persist(true);
+    persist(true, true);
     refresh();
     fillMyTrips();
   }
@@ -867,7 +927,7 @@
     group.updatedAt = Date.now();
     out[GROUP + group.id] = group;
     store.set(out);
-    persist(true);
+    persist(true, true);
     refresh();
   }
 
@@ -885,7 +945,7 @@
   // the next route that comes up becomes the new leg.
   async function newLeg() {
     if (!group) return;
-    persist(true);
+    persist(true, true);
     const first = legRec(group.legs[0]), lastLeg = legRec(group.legs[group.legs.length - 1]);
     const nameAt = (r, i) => { const id = r && r.order[i < 0 ? r.order.length + i : i]; return (id && r.stops[id].name) || ""; };
     const from = nameAt(lastLeg, -1);
@@ -1133,7 +1193,7 @@
     $(".rtp-status").style.display = status ? "" : "none";
 
     // Save bar
-    $(".rtp-saved").innerHTML = group ? `Saved as <b>${esc(group.name)}</b>` : `<span class="rtp-muted">Not saved</span>`;
+    showSaveState();
     $(".rtp-save").hidden = !!group;
     $(".rtp-saveas").hidden = !group;
     $(".rtp-addto").hidden = !!group || $(".rtp-addto").options.length <= 1;
@@ -1255,19 +1315,18 @@
   let bubbleWorld = [], bubbleMeta = [];
 
   // A week chart: 7 bars (S M T W T F S), midnight at the bottom; blue = the time
-  // spent there, a gold line = a moment (the trip's start or end). A stay that
-  // touches more than one calendar week draws all of it: one week at a time is
-  // bright and the rest faded, taking turns every 2 seconds (all charts
-  // together). Days with nothing in the bright week are faded.
-  //   items: [{ a, b }] spans and [{ at }] moments (ms)
-  const WEEK_FADE_MS = 2000;
+  // spent there, dark gray (or the style picked in settings) = driving in on
+  // the arrival day and driving on on the leave day. A stay that
+  // touches more than one calendar week draws all of it on the same 7 bars:
+  // the first week bright, the following week's time (Sunday on) faded. Days
+  // with nothing in the first week are faded.
+  //   items: core.stopChartItems ({ kind: "stay" | "drive", a, b })
   function weekChart(items, tz) {
     const weeks = new Map(); // week start date -> per weekday [{ a, b, mark }]
     for (const it of items) {
-      const mark = it.at != null;
-      for (const w of C.weekBars([mark ? [it.at, it.at + 60e3] : [it.a, it.b]], tz)) {
+      for (const w of C.weekBars([[it.a, it.b]], tz)) {
         if (!weeks.has(w.week)) weeks.set(w.week, C.DOW.map(() => []));
-        w.days.forEach((d, k) => { for (const [x, y] of d.fills) weeks.get(w.week)[k].push({ a: x, b: y, mark }); });
+        w.days.forEach((d, k) => { for (const [x, y] of d.fills) weeks.get(w.week)[k].push({ a: x, b: y, drive: it.kind === "drive" }); });
       }
     }
     if (!weeks.size) return "";
@@ -1279,9 +1338,8 @@
         const f = weeks.get(wk)[k];
         if (f.length) has.push(n);
         for (const x of f) {
-          bars += x.mark
-            ? `<i class="rtp-wk-mark" data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:0"></i>`
-            : `<i data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
+          const cls = x.drive ? ` class="rtp-wk-drive"` : "";
+          bars += `<i${cls} data-w="${n}" style="bottom:${(x.a * 100).toFixed(1)}%;height:${((x.b - x.a) * 100).toFixed(1)}%"></i>`;
         }
       });
       return `<div class="rtp-wk-day" data-has="${has.join(" ")}"><div class="rtp-wk-bar">${bars}</div><span>${name[0]}</span></div>`;
@@ -1301,14 +1359,6 @@
     }
     wrap.title = (wrap.dataset.titles || "").split("|")[n] || "";
   }
-  let weekTick = 0;
-  setInterval(() => {
-    if (!layer || layer.classList.contains("rtp-off")) return;
-    const multi = [...layer.querySelectorAll(".rtp-wk-wrap")].filter((w) => +w.dataset.weeks > 1);
-    if (!multi.length) return;
-    weekTick++;
-    for (const w of multi) showWeek(w, weekTick % +w.dataset.weeks);
-  }, WEEK_FADE_MS);
 
   // "Arrive / Tue / Jun 1 / 9:46 AM PDT": one row, each part in its own column.
   function whenRow(label, t, tz, cls) {
@@ -1358,10 +1408,10 @@
 
   // Stop bubbles (on each pin): letter and short name over the Arrive and Leave
   // rows, a week chart on the right (gold line where the trip starts or ends).
-  // Drive bubbles (halfway along each drive, on the road): the drive time.
+  // A third row has the drive on to the next stop ("B→C 6 hr 47 min").
   // placeBubbles decides where each card goes: no overlaps, no pointer line
-  // across another card, drive bubbles beside their road between their two
-  // stops' bubbles. Click one for notes.
+  // across another card. Click a card for notes on the stop, or its drive row
+  // for notes on that drive.
   //   prevArrive: when you got to this leg's first stop at the end of the leg before
   function buildBubbles(sch, nextFollows, prevArrive) {
     if (!layer) return;
@@ -1371,53 +1421,51 @@
     const world = [], meta = [];
     const pts = trip.order.map((id) => { const c = coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
     const sides = C.bubbleSides(pts);
-    trip.order.forEach((id, i) => {
-      if (!pts[i]) return;
-      let rows = "";
-      const chartItems = [];
-      const hasLeave = i < last || sch.nights[i] > 0 || nextFollows;
+    // A round trip (this route ends where it began, even if another leg
+    // follows): one bubble for both, the start on top and the end below a
+    // thin line, with no Leave row.
+    const round = last >= 2 && C.samePlace(trip.stops[trip.order[0]], trip.stops[trip.order[last]]);
+    // One stop's part of a card: name, arrive/leave, the drive on, week chart.
+    const section = (i, o) => {
+      const id = trip.order[i];
+      let rows = "", chartItems = [];
+      const hasLeave = !o.noLeave && (i < last || sch.nights[i] > 0 || nextFollows);
       const tripStart = i === 0 && prevArrive == null;
-      const tripEnd = i === last && !nextFollows;
+      // (a round trip's end counts even if another leg follows: it's back home)
+      const tripEnd = i === last && (!nextFollows || round);
       if (have) {
         const arr = i === 0 ? prevArrive : sch.arrive[i];
         if (arr != null) rows += whenRow("Arrive", arr, sch.tz[i], "rtp-b-arr");
         if (hasLeave) rows += whenRow("Leave", sch.depart[i], sch.tz[i], "rtp-b-lv");
-        if (tripStart) chartItems.push({ at: sch.depart[i] });                     // gold: you set off
-        else if (tripEnd && !(sch.nights[i] > 0)) { if (arr != null) chartItems.push({ at: arr }); } // gold: you're there
-        // (a stop you only pass through gets a short mark at its arrival time)
-        else if (arr != null) chartItems.push({ a: arr, b: Math.max(hasLeave ? sch.depart[i] : arr, arr + 30 * 60e3) });
+        chartItems = C.stopChartItems(sch, i, { prevArrive, hasLeave: i < last || sch.nights[i] > 0 || nextFollows, tripStart, tripEnd });
       }
       const chart = chartItems.length ? weekChart(chartItems, sch.tz[i]) : "";
-      const short = C.shortPlaceName(trip.stops[id].name || "");
+      const short = C.placeLabel(trip.stops[id].name || "");
       const key = "s:" + id;
-      html += `<div class="rtp-bubble rtp-stop-b${i === last ? " rtp-last" : ""}" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
-          <div class="rtp-b-card rtp-b-stopcard"><div class="rtp-b-left"><div class="rtp-b-main"><span class="rtp-b-letter">${C.letter(i)}</span><span class="rtp-b-name" title="${esc(trip.stops[id].name || "")}">${esc(short)}</span>${noteIcon(key)}</div>
-          ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}</div>${chart}</div>
+      // The drive from here to the next stop (click it for notes on that drive).
+      let drv = "";
+      if (i < last) {
+        const leg = legs && legs[i], dkey = "d:" + id + ">" + trip.order[i + 1];
+        drv = `<div class="rtp-b-drv" data-note="${esc(dkey)}" title="Click for notes on this drive"><span class="rtp-b-letter rtp-b-route">${C.letter(i)}→${C.letter(i + 1)}</span>` +
+          `<span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span>${noteIcon(dkey)}</div>`;
+      }
+      return `<div class="rtp-b-stopcard${o.cls || ""}" data-note="${esc(key)}"><div class="rtp-b-left"><div class="rtp-b-main"><span class="rtp-b-letter">${C.letter(i)}</span><span class="rtp-b-name" title="${esc(trip.stops[id].name || "")}">${esc(short)}</span>${noteIcon(key)}</div>
+          ${rows ? `<div class="rtp-b-rows">${rows}</div>` : ""}${drv}</div>${chart}</div>`;
+    };
+    trip.order.forEach((id, i) => {
+      if (!pts[i] || (round && i === last)) return;
+      const both = round && i === 0;
+      const key = "s:" + id;
+      const inner = both
+        ? section(0, { cls: " rtp-b-top" }) + section(last, { noLeave: true, cls: " rtp-b-bottom" })
+        : section(i, {});
+      html += `<div class="rtp-bubble rtp-stop-b${i === last || both ? " rtp-last" : ""}${both ? " rtp-round" : ""}" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
+          <div class="rtp-b-card">${inner}</div>
         </div></div>`;
       world.push(pts[i]);
-      meta.push({ kind: "stop", key, side: sides.stop, base: 14, order: i, stop: i, pin: i === last ? "pin" : "dot", letter: C.letter(i), title: short });
+      const short = C.placeLabel(trip.stops[id].name || "");
+      meta.push({ kind: "stop", key, side: sides.stop, base: 14, order: i, stop: i, also: both ? last : null, pin: i === last || both ? "pin" : "dot", letter: C.letter(i), title: short });
     });
-    for (let i = 1; i <= last; i++) {
-      const a = pts[i - 1], b = pts[i];
-      if (!a || !b) continue;
-      const legKey = trip.order[i - 1] + ">" + trip.order[i];
-      const found = driveAnchors[anchorKey(legKey)];
-      let at = found && found.w;
-      if (!at) {
-        let dx = b[0] - a[0];
-        if (dx > 0.5) dx -= 1; else if (dx < -0.5) dx += 1;
-        at = [((a[0] + dx / 2) % 1 + 1) % 1, (a[1] + b[1]) / 2];
-      }
-      const leg = legs && legs[i - 1];
-      const road = sch.roadNights[i - 1];
-      const key = "d:" + legKey;
-      html += `<div class="rtp-bubble rtp-drive" data-key="${esc(key)}"><div class="rtp-b-stem"></div><div class="rtp-b-box" title="Click for notes">
-          <div class="rtp-b-card"><div class="rtp-b-main"><span class="rtp-b-letter rtp-b-route">${C.letter(i - 1)}→${C.letter(i)}</span><span class="rtp-b-dur">${leg ? C.fmtDur(leg.seconds) : "…"}</span>${noteIcon(key)}</div>
-          ${road ? `<div class="rtp-b-road">${road} night${road > 1 ? "s" : ""} on the road</div>` : ""}</div>
-        </div></div>`;
-      world.push(at);
-      meta.push({ kind: "drive", key, side: sides.drive, base: 12, order: i, leg: i - 1, legKey, letter: `${C.letter(i - 1)}→${C.letter(i)}`, title: "Drive" });
-    }
     // An open notepad survives the rebuild (you may be typing in it).
     const open = openNote && layer.querySelector(".rtp-bubble.rtp-open");
     layer.innerHTML = html;
@@ -1455,11 +1503,20 @@
   // ---- Notepad: click a bubble to write notes about that stop or drive ------------
   let openNote = null; // key of the open notepad
   const PAD_W = 240, PAD_H = 168; // content size when open
-  function openNotepad(el) {
+  // key: the stop's notes ("s:…", the default) or its drive row's ("d:a>b").
+  function openNotepad(el, key) {
     if (!trip) return;
     if (openNote) closeNotepad(true);
-    const key = el.dataset.key;
-    const m = bubbleMeta[[...layer.children].indexOf(el)] || {};
+    key = key || el.dataset.key;
+    el._noteKey = key;
+    let m = bubbleMeta[[...layer.children].indexOf(el)] || {};
+    if (key.startsWith("d:")) {
+      const [a, b] = key.slice(2).split(">");
+      m = { kind: "drive", letter: `${C.letter(trip.order.indexOf(a))}→${C.letter(trip.order.indexOf(b))}` };
+    } else if (key !== el.dataset.key) { // the bottom half of a round-trip bubble
+      const id = key.slice(2), r = trip.stops[id] || {};
+      m = { kind: "stop", letter: C.letter(trip.order.indexOf(id)), title: C.placeLabel(r.name || "") };
+    }
     const box = el.querySelector(".rtp-b-box");
     const w0 = box.offsetWidth, h0 = box.offsetHeight;
     el._closed = { w: w0, h: h0 };
@@ -1490,12 +1547,18 @@
     setTimeout(() => { if (ta.isConnected) { ta.focus({ preventScroll: true }); ta.setSelectionRange(ta.value.length, ta.value.length); } }, 230);
     ta.addEventListener("input", () => {
       setNote(key, ta.value);
-      const ic = el.querySelector(".rtp-b-card .rtp-b-noteic");
+      const ic = noteHost(el, key) && noteHost(el, key).querySelector(".rtp-b-noteic");
       if (!!ta.value.trim() !== !!ic) refreshNoteIcon(el, key);
     });
   }
+  // Where a note's ✎ goes: the drive row, or the stop's name line.
+  function noteHost(el, key) {
+    const part = el.querySelector(`.rtp-b-card [data-note="${CSS.escape(key)}"]`);
+    if (!part) return null;
+    return part.classList.contains("rtp-b-drv") ? part : part.querySelector(".rtp-b-main");
+  }
   function refreshNoteIcon(el, key) {
-    const main = el.querySelector(".rtp-b-card .rtp-b-main");
+    const main = noteHost(el, key);
     if (!main) return;
     const old = main.querySelector(".rtp-b-noteic");
     if (old) old.remove();
@@ -1509,8 +1572,9 @@
     if (!el) return;
     const box = el.querySelector(".rtp-b-box");
     const ta = el.querySelector(".rtp-pad-text");
-    if (ta) { setNote(el.dataset.key, ta.value); persist(true); }
-    refreshNoteIcon(el, el.dataset.key);
+    const key = el._noteKey || el.dataset.key;
+    if (ta) { setNote(key, ta.value); persist(true); }
+    refreshNoteIcon(el, key);
     const done = () => {
       el.classList.remove("rtp-open", "rtp-closing");
       const pad = el.querySelector(".rtp-b-pad");
@@ -1544,7 +1608,8 @@
       e.stopPropagation();
       const el = box.closest(".rtp-bubble");
       if (e.target.closest(".rtp-pad-x, .rtp-pad-done")) { closeNotepad(); return; }
-      if (!el.classList.contains("rtp-open")) openNotepad(el);
+      const part = e.target.closest("[data-note]");
+      if (!el.classList.contains("rtp-open")) openNotepad(el, part ? part.dataset.note : null);
     });
     // Scrolling over a bubble still zooms the map (except inside the notepad).
     layer.addEventListener("wheel", (e) => {
@@ -1619,7 +1684,7 @@
   }
   let tracedView = ""; // route + view last traced completely: nothing new to find there
   function traceDrives() {
-    if (!trip || !layer || !route || layer.classList.contains("rtp-off") || !bubbleMeta.some((m) => m.kind === "drive")) return;
+    if (!trip || !layer || !route || layer.classList.contains("rtp-off") || trip.order.length < 2) return;
     if (drag || coast || zoomTo || snapAnim || unknownMotion || !sameCam(cam, urlCam)) { scheduleTrace(600); return; }
     const g = geom(true);
     if (!g) return;
@@ -1630,7 +1695,8 @@
     try { pic = readRouteMask(g); } catch { pic = null; }
     const stopsW = trip.order.map((id) => { const c = coordOf(id); return c ? C.toWorld(c.lat, c.lng) : null; });
     const toPic = (w) => { const p = C.worldToScreen(camAt, w, g.cx, g.cy); return [p[0] - g.r.left, p[1] - g.r.top]; };
-    const drives = bubbleMeta.map((m, k) => ({ m, k })).filter((x) => x.m.kind === "drive");
+    // Each drive between two stops (the road's shape keeps bubbles off it).
+    const drives = trip.order.slice(1).map((id, k) => ({ m: { leg: k, legKey: trip.order[k] + ">" + id } }));
     let changed = false, missing = 0;
     if (pic) {
       const jobs = drives.filter(({ m }) => stopsW[m.leg] && stopsW[m.leg + 1]);
@@ -1658,11 +1724,6 @@
     // Keep this cache small: only the route on screen matters.
     for (const k of Object.keys(driveAnchors)) if (!k.startsWith(routeSig + "|")) delete driveAnchors[k];
     if (changed) {
-      bubbleMeta.forEach((m, k) => {
-        if (m.kind !== "drive") return;
-        const a = driveAnchors[anchorKey(m.legKey)];
-        if (a) bubbleWorld[k] = a.w;
-      });
       layoutGen++;
       placeBubbles();
     }
@@ -1801,30 +1862,26 @@
       if (!last || Math.abs(p[0] - last[0]) + Math.abs(p[1] - last[1]) >= 5) route.push(p);
     };
     const stopK = {};
-    bubbleMeta.forEach((m, k) => { if (m.kind === "stop") stopK[m.stop] = k; });
+    bubbleMeta.forEach((m, k) => { if (m.kind === "stop") { stopK[m.stop] = k; if (m.also != null) stopK[m.also] = k; } });
     const obstacles = [];
     const items = pts.map((p, k) => {
       const m = bubbleMeta[k] || {}, z = bubbleSizes[k] || { w: 0, h: 0 };
       const it = { x: p[0], y: p[1], w: z.w, h: z.h, base: m.base || 14, kind: m.kind, order: m.order || 0, visible: !!inside[k] };
       if (lastPlace[m.key]) it.prev = lastPlace[m.key];
-      if (m.kind === "stop") {
-        it.dirs = C.stopDirCosts(m.side);
-        // Google's red destination pin stands ~40 px tall; the other stops are dots.
-        obstacles.push(m.pin === "pin"
-          ? { left: p[0] - 13, right: p[0] + 13, top: p[1] - 42, bottom: p[1] + 3 }
-          : { left: p[0] - 9, right: p[0] + 9, top: p[1] - 9, bottom: p[1] + 9 });
-      } else {
-        const a = driveAnchors[anchorKey(m.legKey)];
-        const A = pts[stopK[m.leg]], B = pts[stopK[m.leg + 1]];
-        const road = (a && a.road) || (A && B ? [B[0] - A[0], B[1] - A[1]] : [1, 0]);
-        it.dirs = C.driveDirCosts(road, m.side);
-        if (stopK[m.leg] != null && stopK[m.leg + 1] != null) it.between = [stopK[m.leg], stopK[m.leg + 1]];
-        obstacles.push({ left: p[0] - 6, right: p[0] + 6, top: p[1] - 6, bottom: p[1] + 6 });
-        if (a && a.path) for (const w of a.path) add(C.worldToScreen(cam, w, g.cx, g.cy));
-        else if (A && B) for (let t = 0; t <= 1; t += 0.02) add([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
-      }
+      it.dirs = C.stopDirCosts(m.side);
+      // Google's red destination pin stands ~40 px tall; the other stops are dots.
+      obstacles.push(m.pin === "pin"
+        ? { left: p[0] - 13, right: p[0] + 13, top: p[1] - 42, bottom: p[1] + 3 }
+        : { left: p[0] - 9, right: p[0] + 9, top: p[1] - 9, bottom: p[1] + 9 });
       return it;
     });
+    // The road between each pair of stops: as traced, else a straight line.
+    if (trip) for (let k = 1; k < trip.order.length; k++) {
+      const a = driveAnchors[anchorKey(trip.order[k - 1] + ">" + trip.order[k])];
+      const A = pts[stopK[k - 1]], B = pts[stopK[k]];
+      if (a && a.path) for (const w of a.path) add(C.worldToScreen(cam, w, g.cx, g.cy));
+      else if (A && B) for (let t = 0; t <= 1; t += 0.02) add([A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t]);
+    }
     const avoid = [];
     if (panel && panel.style.display !== "none") {
       const r = panel.getBoundingClientRect();

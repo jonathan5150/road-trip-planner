@@ -19,25 +19,28 @@
 .rtp-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 10px 8px 14px;
+  gap: 5px;
+  padding: 8px 8px 8px 12px;
   background: #1a73e8;
   color: #fff;
   cursor: move;
   user-select: none;
   touch-action: none;
 }
-.rtp-title { flex: 1; font-weight: 600; font-size: 14px; }
+.rtp-title { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rtp-btn {
   border: 0;
   background: rgba(255, 255, 255, 0.18);
   color: #fff;
   border-radius: 6px;
-  padding: 3px 8px;
+  padding: 3px 6px;
   font: inherit;
-  font-size: 12px;
+  font-size: 11.5px;
+  white-space: nowrap;
   cursor: pointer;
 }
+.rtp-btn.rtp-btn-off { background: rgba(0, 0, 0, 0.18); }
+.rtp-unsaved { color: #b06000; font-weight: 600; }
 .rtp-btn:hover { background: rgba(255, 255, 255, 0.3); }
 .rtp-min { font-size: 15px; line-height: 1; padding: 2px 9px 4px; }
 .rtp-collapsed .rtp-body { display: none; }
@@ -266,21 +269,12 @@
   transform-origin: 0 50%;
   background: #5f6368; border-radius: 1px; pointer-events: none;
 }
-.rtp-drive::before { /* a dot on the road where a drive bubble points */
-  content: "";
-  position: absolute;
-  left: -4px; top: -4px;
-  width: 8px; height: 8px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid #5f6368;
-  box-sizing: border-box;
-  z-index: 1;
-}
 .rtp-b-main { display: flex; align-items: center; gap: 5px; font-weight: 700; font-size: 12px; }
 /* Stop card: name over Arrive/Leave on the left, the week chart on the right. */
 .rtp-b-stopcard { display: flex; align-items: center; gap: 6px; }
-.rtp-b-left { width: 165px; } /* = the row columns below */
+.rtp-b-left { min-width: 165px; max-width: 250px; } /* 165 = the row columns below; a long name widens it */
+/* Round trip: the start on top, the end below a thin line. */
+.rtp-b-stopcard.rtp-b-bottom { border-top: 1px solid #dadce0; margin-top: 6px; padding-top: 6px; }
 .rtp-stop-b .rtp-b-main { min-height: 18px; }
 .rtp-b-letter {
   flex: none;
@@ -294,8 +288,11 @@
   text-align: center;
 }
 .rtp-b-letter.rtp-b-route { background: #5f6368; }
-.rtp-b-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rtp-b-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rtp-b-dur { flex: 1; }
+/* Third row of a stop card: the drive on to the next stop. */
+.rtp-b-drv { display: flex; align-items: center; gap: 5px; margin-top: 3px; font-weight: 700; font-size: 11.5px; border-radius: 6px; margin-left: -3px; padding: 1px 3px; }
+.rtp-b-drv:hover { background: #f1f3f4; }
 .rtp-b-noteic {
   flex: none;
   width: 14px; height: 14px;
@@ -322,17 +319,32 @@
 .rtp-b-tz { font-size: 6px; font-weight: 600; vertical-align: baseline; margin-left: 1px; letter-spacing: 0.2px; }
 .rtp-b-lv { color: #0b5323; }
 .rtp-b-road { color: #b06000; font-size: 10.5px; font-weight: 500; margin-top: 1px; }
-/* Week chart: 7 bars, Sunday first, midnight at the bottom; blue = time spent.
-   A stay across several weeks draws every week; one week at a time is bright
-   (its days and blue), the others stay faded, taking turns every 2 s. Gold
-   line = when the trip starts (first stop) or ends (last stop). */
-.rtp-wk-wrap { flex: none; display: flex; gap: 1px; font-weight: 400; }
-.rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 7px; }
-.rtp-wk-bar { position: relative; width: 7px; height: 30px; background: #e3e5e8; border-radius: 1px; overflow: hidden; transition: background-color 0.5s; }
-.rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; transition: opacity 0.5s; }
-.rtp-wk-bar i.rtp-wk-dim { opacity: 0.3; }
-.rtp-wk-bar i.rtp-wk-mark { background: #f9ab00; min-height: 2px; transform: translateY(50%); }
-.rtp-wk-day span { font-size: 7px; line-height: 9px; color: #5f6368; font-weight: 600; transition: opacity 0.5s; }
+/* Week chart: 7 bars, Sunday first, midnight at the bottom; blue = time spent,
+   dark gray (or the style picked in settings) = driving. A stay across two weeks draws both: the first week bright,
+   the following week faded. */
+.rtp-wk-wrap { flex: none; display: flex; gap: 2px; font-weight: 400; }
+.rtp-wk-day { display: flex; flex-direction: column; align-items: center; width: 10px; }
+.rtp-wk-bar { position: relative; width: 10px; height: 46px; background: #e3e5e8; border-radius: 2px; }
+.rtp-wk-bar i { position: absolute; left: 0; right: 0; background: #1a73e8; }
+.rtp-wk-bar i.rtp-wk-dim { opacity: 0.25; }
+/* Driving in the week charts (settings page: "Drive time in the week
+   charts"): solid dark gray by default; or gold; or a little road, black or
+   dark gray, with a gold dashed center line, which can also move top to
+   bottom as if you were driving. */
+.rtp-wk-bar i.rtp-wk-drive { background: #80868b; min-height: 2px; z-index: 1; }
+.rtp-bubbles.rtp-drive-gold .rtp-wk-bar i.rtp-wk-drive { background: #f9ab00; }
+.rtp-bubbles.rtp-drive-asphalt .rtp-wk-bar i.rtp-wk-drive,
+.rtp-bubbles.rtp-drive-gray-road .rtp-wk-bar i.rtp-wk-drive {
+  background-color: #202124;
+  background-image: repeating-linear-gradient(to bottom, #f9ab00 0 3px, transparent 3px 6px);
+  background-size: 1.5px 6px; background-repeat: repeat-y; background-position: center 0;
+  border-radius: 1px;
+}
+.rtp-bubbles.rtp-drive-gray-road .rtp-wk-bar i.rtp-wk-drive { background-color: #80868b; }
+.rtp-bubbles.rtp-drive-moving .rtp-wk-bar i.rtp-wk-drive { animation: rtp-drive-dashes 0.6s linear infinite; }
+@keyframes rtp-drive-dashes { from { background-position: center 0; } to { background-position: center 6px; } }
+@media (prefers-reduced-motion: reduce) { .rtp-bubbles.rtp-drive-moving .rtp-wk-bar i.rtp-wk-drive { animation: none; } }
+.rtp-wk-day span { font-size: 8px; line-height: 10px; color: #5f6368; font-weight: 600; }
 .rtp-wk-day.rtp-wk-off .rtp-wk-bar { background: #eff1f3; }
 .rtp-wk-day.rtp-wk-off span { opacity: 0.35; }
 
